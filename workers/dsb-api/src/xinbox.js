@@ -1,0 +1,198 @@
+import { ApiError, json, nowIso } from './http.js';
+import { checkDedup } from './posts.js';
+import { listCompetitors } from './competitors.js';
+import { record } from './issues.js';
+
+/**
+ * Weir monitor webhook → x_inbox (migration 0014).
+ * POST /webhooks/weir  signed by Weir, not by a Bearer: HMAC-SHA256(WEIR_WEBHOOK_SECRET, `${ts}.${eventId}.${rawBody}`),
+ *                      hex, in weir-signature; weir-timestamp within 5 minutes; weir-event-id dedups redeliveries.
+ * GET  /x/inbox        ?since=ISO&until=ISO&limit=200&all=1 → posts by post time; without all=1 only posts with a
+ *                      link, no dedup hit and no competitor name (the radar's candidates).
+ */
+const SKEW_S = 300;
+const KEEP_DAYS = 30;
+const MAX_ITEMS = 100;
+
+const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+
+async function hmacHex(secret, msg) {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return hex(await crypto.subtle.sign('HMAC', key, enc.encode(msg)));
+}
+
+function sameHex(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+  let d = 0;
+  for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return d === 0;
+}
+
+export async function signWeir(secret, ts, eventId, raw) {
+  return hmacHex(secret, `${ts}.${eventId}.${raw}`);
+}
+
+/** X post id → ISO time (snowflake: ms = (id >> 22) + 1288834974657). */
+export function snowflakeTime(id) {
+  if (!/^\d{1,19}$/.test(String(id || ''))) return null;
+  const ms = (BigInt(id) >> 22n) + 1288834974657n;
+  return new Date(Number(ms)).toISOString();
+}
+
+const X_HOST = /^(?:www\.|mobile\.)?(?:x|twitter)\.com$|^t\.co$|^pic\.x\.com$/i;
+
+/** One result in either Weir shape: the X post record (search_x) or the monitor result (externalId, body). */
+export function toItem(r) {
+  if (!r || typeof r !== 'object') return null;
+  const xId = String(r.id && /^\d+$/.test(String(r.id)) ? r.id : r.externalId || '');
+  if (!/^\d{1,19}$/.test(xId)) return null;
+  const text = String(r.text ?? r.body ?? '').slice(0, 4000);
+  const author = (r.author && r.author.username) || r.authorHandle || null;
+  const url = typeof r.url === 'string' && r.url ? r.url : `https://x.com/${author || 'i'}/status/${xId}`;
+  const raw = [
+    ...((r.entities && Array.isArray(r.entities.urls) && r.entities.urls) || []),
+    ...((r.retweetedPost && r.retweetedPost.entities && r.retweetedPost.entities.urls) || []),
+    ...((r.quotedPost && r.quotedPost.entities && r.quotedPost.entities.urls) || []),
+    ...(text.match(/https?:\/\/[^\s"<>]+/g) || [])
+  ];
+  const links = [];
+  for (const l of raw) {
+    try {
+      const u = new URL(String(l));
+      if (X_HOST.test(u.hostname)) continue;
+      if (!links.includes(u.toString())) links.push(u.toString());
+    } catch {
+      /* not a URL */
+    }
+  }
+  const created = r.createdAt && Number.isFinite(Date.parse(r.createdAt)) ? new Date(r.createdAt).toISOString() : null;
+  const tco = (text.match(/https:\/\/t\.co\/\w+/g) || []).length > 0;
+  return { xId, text, author, url, links: links.slice(0, 5), tco, postedAt: created || snowflakeTime(xId) };
+}
+
+async function verify(request, env, raw) {
+  const secret = env && env.WEIR_WEBHOOK_SECRET;
+  if (typeof secret !== 'string' || secret.length < 24) return { status: 503, error: 'not_configured' };
+  const sig = request.headers.get('weir-signature');
+  const ts = request.headers.get('weir-timestamp');
+  const ev = request.headers.get('weir-event-id');
+  if (!sig || !ts || !ev || !/^\d{9,12}$/.test(ts)) return { status: 401, error: 'unsigned' };
+  if (Math.abs(Date.now() / 1000 - Number(ts)) > SKEW_S) return { status: 401, error: 'stale_timestamp' };
+  if (!sameHex(sig.toLowerCase(), await signWeir(secret, ts, ev, raw))) return { status: 401, error: 'bad_signature' };
+  return { ok: true, eventId: ev };
+}
+
+/** POST /webhooks/weir. Answers fast (Weir waits 10 s); 2xx even for a duplicate so Weir stops retrying. */
+export async function weirWebhook(request, env) {
+  const raw = await request.text().catch(() => '');
+  const v = await verify(request, env, raw);
+  if (!v.ok) return json({ ok: false, error: v.error }, v.status);
+  let ev;
+  try {
+    ev = JSON.parse(raw);
+  } catch {
+    return json({ ok: false, error: 'invalid_json' }, 400);
+  }
+  const db = env.DB;
+  if (!db) return json({ ok: false, error: 'no_database' }, 503);
+  const data = (ev && ev.data) || {};
+  const type = String((ev && ev.type) || 'unknown').slice(0, 60);
+  const results = Array.isArray(data.results) ? data.results.slice(0, MAX_ITEMS) : [];
+  const first = await db
+    .prepare(`INSERT OR IGNORE INTO weir_events (event_id, type, monitor_id, run_id, results, error_summary) VALUES (?1, ?2, ?3, ?4, ?5, ?6)`)
+    .bind(v.eventId.slice(0, 120), type, data.monitorId ? String(data.monitorId).slice(0, 80) : null, data.runId ? String(data.runId).slice(0, 80) : null, results.length, data.errorSummary ? String(data.errorSummary).slice(0, 500) : null)
+    .run();
+  if (!first.meta || !first.meta.changes) return json({ ok: true, duplicate: true });
+
+  if (type === 'monitor.run.failed') {
+    await record(db, {
+      fingerprint: `weir:run_failed:${data.monitorId || 'unknown'}`,
+      source: 'agent',
+      check_name: null,
+      kind: 'weir_monitor_failed',
+      severity: 'warning',
+      stage: 'curation',
+      agent: 'weir',
+      summary: `Weir monitor ${data.monitorId || ''} run failed: ${String(data.errorSummary || 'no detail').slice(0, 300)}`,
+      detail: data,
+      suggested_action: 'Check the monitor in the Weir dashboard; the radar backfills that list with search_x.'
+    });
+    return json({ ok: true, type });
+  }
+  if (type !== 'monitor.result.created') return json({ ok: true, type });
+
+  const comp = await listCompetitors(db, new URLSearchParams()).catch(() => ({ competitors: [] }));
+  let inserted = 0;
+  for (const r of results) {
+    const it = toItem(r);
+    if (!it) continue;
+    const names = matchCompetitors(comp.competitors || [], it.text);
+    let dedupPost = null;
+    for (const l of it.links) {
+      const d = await checkDedup(db, { sourceUrl: l, cves: [] }).catch(() => null);
+      if (d && d.collisions && d.collisions.length) {
+        dedupPost = d.collisions[0].id;
+        break;
+      }
+    }
+    const res = await db
+      .prepare(
+        `INSERT OR IGNORE INTO x_inbox (x_id, monitor_id, event_id, author, url, text, links, posted_at, competitors, dedup_post_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)`
+      )
+      .bind(it.xId, data.monitorId ? String(data.monitorId).slice(0, 80) : null, v.eventId.slice(0, 120), it.author, it.url.slice(0, 500), it.text,
+        JSON.stringify(it.links), it.postedAt || nowIso(), names.length ? JSON.stringify(names) : null, dedupPost)
+      .run();
+    if (res.meta && res.meta.changes) inserted++;
+  }
+  await db.prepare(`UPDATE weir_events SET inserted = ?2 WHERE event_id = ?1`).bind(v.eventId.slice(0, 120), inserted).run();
+  await db.prepare(`DELETE FROM x_inbox WHERE julianday('now') - julianday(received_at) > ?1`).bind(KEEP_DAYS).run();
+  return json({ ok: true, type, received: results.length, inserted });
+}
+
+const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+function matchCompetitors(list, text) {
+  const out = [];
+  for (const c of list) {
+    for (const n of [c.name, ...(c.aliases || [])]) {
+      const re = new RegExp(`(^|[^\\p{L}\\p{N}])${escape(n)}($|[^\\p{L}\\p{N}])`, n === n.toUpperCase() ? 'u' : 'iu');
+      if (re.test(text)) {
+        out.push(c.name);
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+/** GET /x/inbox */
+export async function listInbox(db, q) {
+  const since = q.get('since');
+  const until = q.get('until');
+  if (!since || !Number.isFinite(Date.parse(since))) throw new ApiError(422, 'invalid_value', 'since (ISO time) is required');
+  if (until && !Number.isFinite(Date.parse(until))) throw new ApiError(422, 'invalid_value', 'until must be an ISO time');
+  const limit = Math.min(Math.max(Number(q.get('limit')) || 200, 1), 500);
+  const all = q.get('all') === '1';
+  const s = new Date(since).toISOString();
+  const u = until ? new Date(until).toISOString() : '9999';
+  const r = await db
+    .prepare(
+      `SELECT id, x_id, monitor_id, author, url, text, links, posted_at, received_at, competitors, dedup_post_id
+       FROM x_inbox WHERE posted_at >= ?1 AND posted_at < ?2 ORDER BY posted_at ASC LIMIT ?3`
+    )
+    .bind(s, u, all ? limit : 5000)
+    .all();
+  const rows = (r.results || []).map((x) => ({ ...x, links: JSON.parse(x.links || '[]'), competitors: x.competitors ? JSON.parse(x.competitors) : [] }));
+  const counts = { total: rows.length, no_link: 0, dedup: 0, competitor: 0 };
+  for (const x of rows) {
+    if (!x.links.length && !/https:\/\/t\.co\//.test(x.text || '')) counts.no_link++;
+    if (x.dedup_post_id) counts.dedup++;
+    if (x.competitors.length) counts.competitor++;
+  }
+  const items = all
+    ? rows
+    : rows.filter((x) => (x.links.length || /https:\/\/t\.co\//.test(x.text || '')) && !x.dedup_post_id && !x.competitors.length).slice(0, limit);
+  const last = await db.prepare(`SELECT received_at FROM weir_events ORDER BY received_at DESC LIMIT 1`).first();
+  return { since: s, until: until ? u : null, counts, last_delivery_at: last ? last.received_at : null, items };
+}

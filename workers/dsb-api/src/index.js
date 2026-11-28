@@ -11,6 +11,7 @@ import { listCompetitors } from './competitors.js';
 import { getPlan, savePlan, planRound, planUpcoming, staleList, readPlan, publishNow } from './plan.js';
 import { listSchedule, saveSlot, runNow, claimRun, tick, linkJob, closeFireOfJob } from './schedule.js';
 import { flush, goingStalePush, getPushSettings, savePushSettings } from './push.js';
+import { weirWebhook, listInbox } from './xinbox.js';
 
 /**
  * Routes (all require authentication except /health; see auth.js):
@@ -55,6 +56,8 @@ import { flush, goingStalePush, getPushSettings, savePushSettings } from './push
  *  POST  /schedule/claim                   {job, run_key?} the run's first call → {slot, round, run_key}; 409 = stop
  *  POST  /schedule/tick                    one timer pass (STG has no cron; DSB Admin and Claude only)
  *  POST  /jobs also takes run_key: the job run is linked to its fire and closes it.
+ *  POST  /webhooks/weir                    Weir monitor webhook (HMAC with WEIR_WEBHOOK_SECRET, no Bearer) → x_inbox
+ *  GET   /x/inbox?since=&until=&limit=&all=1  X radar inbox by post time; default = candidates only (src/xinbox.js)
  *
  * Every rejected write becomes an issue (source = api) and the response carries its id in "issue".
  */
@@ -65,6 +68,7 @@ export async function handle(request, env, ctx) {
   const route = `${method} /${parts.map((p) => (/^\d+$/.test(p) ? ':id' : p)).join('/')}`;
 
   if (route === 'GET /health') return json({ ok: true, service: 'dsb-api' });
+  if (route === 'POST /webhooks/weir') return weirWebhook(request, env);
 
   const session = await authenticate(request, env);
   if (!session.ok) return json({ ok: false, error: session.error }, session.status);
@@ -120,6 +124,8 @@ async function dispatch({ route, db, url, body, id, session, env, parts }) {
   switch (route) {
     case 'GET /dedup':
       return { body: await checkDedup(db, { sourceUrl: q.get('url'), cves: q.getAll('cve'), related: q.getAll('related'), storyKey: q.get('story_key') }) };
+    case 'GET /x/inbox':
+      return { body: await listInbox(db, q) };
     case 'GET /competitors':
       return { body: await listCompetitors(db, q) };
     case 'GET /posts':

@@ -39,6 +39,12 @@ No problem stays a bare error in a response:
 - **Agent reports** come in through `POST /issues`.
 - Closing manually (`resolved` or `ignored`) requires a note. An ignored issue does not reopen.
 
+## X radar inbox (Weir)
+
+The seven Weir search monitors (one per @DSBriefing list, query `list:<id> -filter:replies within_time:1d`, hourly) point at one Weir webhook whose URL is `https://dsb-api.duarte.top/webhooks/weir` (STG: `dsb-api-stg.duarte.top`). The route takes no Bearer: it checks `weir-signature` = hex HMAC-SHA256 of `{weir-timestamp}.{weir-event-id}.{raw body}` with the secret `WEIR_WEBHOOK_SECRET` (the `whsec_…` value Weir shows once when the webhook is created), rejects timestamps more than 5 minutes off, and ignores a redelivered event id. Each post is stored once in `x_inbox` with its post time (from `createdAt`, else the X id), its article links, the BigID competitor names it mentions and any existing post one of its links already belongs to. `monitor.run.failed` becomes an issue (`weir_monitor_failed`). Rows older than 30 days are dropped.
+
+`GET /x/inbox?since=<ISO>` returns the radar's candidates by post time (a link, no dedup hit, no competitor); `&all=1` returns everything, with counts. The X token may read it.
+
 ## Routes
 
 See the comment at the top of `src/index.js`.
