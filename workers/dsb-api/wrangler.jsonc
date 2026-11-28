@@ -11,6 +11,7 @@
 //   (deploy with --env stg). Used by dsb-queue-stg and dsb-auditor-stg. Its secrets come from the
 //   Pass entries "DSB API STG - INTERNAL_TOKEN / TOKEN_GROK / TOKEN_CLAUDE", never the production ones.
 // - Secrets: INTERNAL_TOKEN, TOKEN_GROK, TOKEN_CLAUDE (at least 24 characters). Never put tokens here.
+//   WEIR_WEBHOOK_SECRET: the whsec_ secret of the Weir webhook that feeds POST /webhooks/weir (migration 0014).
 {
   "$schema": "../../node_modules/wrangler/config-schema.json",
   "name": "dsb-api",

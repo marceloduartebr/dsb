@@ -8,7 +8,7 @@ import { ApiError } from './http.js';
 const X_JOBS = ['x_publish', 'x_radar', 'x_takedowns'];
 const READS = new Set([
   'GET /dedup', 'GET /competitors', 'GET /posts', 'GET /posts/:id', 'GET /queue/x', 'GET /queue/removals',
-  'GET /plan/round', 'GET /issues', 'GET /intake/requests'
+  'GET /plan/round', 'GET /issues', 'GET /intake/requests', 'GET /x/inbox'
 ]);
 const WRITES = new Set(['POST /posts', 'POST /issues', 'POST /intake/requests/:id/claim', 'POST /intake/requests/:id/result']);
 
