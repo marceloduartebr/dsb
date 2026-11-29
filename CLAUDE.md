@@ -63,6 +63,7 @@ Radar only, back to the MINIPC: set the `x_radar*` slots to `starts = 'self'`, t
 
 ## Open items
 - One week after a clean X week: revoke `TOKEN_GROK` and Grok's webhook secrets.
-- Cleanup due since the 25 Nov cutover: the auditor's old new-posts push path and alerts (`INTERNO_TOKEN`, `FILA_*`, `ALERTAS`, `ALERTA_*`, `/interno/checar-novos`), the 7 paused timed Claude tasks, and the `PUSH_ENVIO` secret once `PUSH_SEND` is confirmed.
+- Cleanup due since the 25 Nov cutover: the auditor's old new-posts push path and alerts (`INTERNO_TOKEN`, `FILA_*`, `ALERTAS`, `ALERTA_*`, `/interno/checar-novos`), and the `PUSH_ENVIO` secret once `PUSH_SEND` is confirmed.
+- 6 of the 7 paused timed "DSB Prod" tasks were deleted on 29 Nov 2026. "DSB Prod Blog Midday" was created through the API, so agents can't delete it: Marcelo deletes it on claude.ai.
 - The four cloud task prompts still say "(X is Grok's)": Marcelo edits them on claude.ai (agents can't).
 - Not built yet: 90-day housekeeping for ghost push subscriptions (blog and Admin).
