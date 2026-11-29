@@ -68,7 +68,7 @@ export async function handle(request, env, ctx) {
   const route = `${method} /${parts.map((p) => (/^\d+$/.test(p) ? ':id' : p)).join('/')}`;
 
   if (route === 'GET /health') return json({ ok: true, service: 'dsb-api' });
-  if (route === 'POST /webhooks/weir') return weirWebhook(request, env);
+  if (route === 'POST /webhooks/weir') return weirWebhook(request, env, ctx);
 
   const session = await authenticate(request, env);
   if (!session.ok) return json({ ok: false, error: session.error }, session.status);

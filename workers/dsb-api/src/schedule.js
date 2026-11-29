@@ -17,6 +17,8 @@ export const JOBS = ['curation', 'covers', 'blog', 'linkedin', 'x_radar', 'x_pub
 export const MODES = ['on', 'off', 'burst'];
 const LATE_LIMIT_MIN = 60;       // a slot found later than this is missed, not started
 const NOT_STARTED_MIN = 20;      // a started run that has not claimed by then is reported
+const SELF_NOT_STARTED_MIN = 60; // same for a task that starts itself: desktop tasks on the MINIPC start 5-30 min late
+const NOT_STARTED_ERROR = 'started, but the run never claimed its slot';
 const RUN_LIMIT_MIN = 180;       // a claimed run that has not closed its job by then is reported and released
 const OPEN_FIRE_MIN = 30;        // an unclaimed fire younger than this still blocks the next slot of its job
 const MAX_ATTEMPTS = 3;
@@ -231,12 +233,16 @@ export async function tick(env, now = Date.now(), fetchFn = fetch) {
   const { plan } = await readPlan(db);
   const burst = effective(plan, now).burst_active;
 
-  // 1. Started but never claimed.
-  const unclaimed = (await db.prepare(`SELECT * FROM schedule_fires WHERE status = 'fired' AND claimed_at IS NULL`).all()).results || [];
+  // 1. Started but never claimed. A self-starting task (MINIPC desktop app) gets a longer grace: the app starts it
+  // late, and only when the computer is awake; a late claim still takes the fire back (claimRun).
+  const unclaimed = (await db.prepare(`SELECT f.*, s.starts AS slot_starts FROM schedule_fires f LEFT JOIN schedule_slots s ON s.slot = f.slot WHERE f.status = 'fired' AND f.claimed_at IS NULL`).all()).results || [];
   for (const f of unclaimed) {
-    if (minutesSince(f.fired_at, now) < NOT_STARTED_MIN) continue;
-    await db.prepare(`UPDATE schedule_fires SET status = 'error', error = 'started, but the run never claimed its slot', finished_at = ?2 WHERE id = ?1`).bind(f.id, new Date(now).toISOString()).run();
-    await report(db, { job: f.job, fingerprint: `schedule:not_started:${f.run_key}`, kind: 'slot_not_started', severity: 'error', summary: `${labelOf(f)} was started but the run never claimed its slot`, detail: { session_url: f.session_url }, suggested_action: 'Open the session link in DSB Admin (Flow, Schedule) to see why, then use Run now.' });
+    const self = f.slot_starts === 'self';
+    if (minutesSince(f.fired_at, now) < (self ? SELF_NOT_STARTED_MIN : NOT_STARTED_MIN)) continue;
+    await db.prepare(`UPDATE schedule_fires SET status = 'error', error = ?3, finished_at = ?2 WHERE id = ?1`).bind(f.id, new Date(now).toISOString(), NOT_STARTED_ERROR).run();
+    await report(db, self
+      ? { job: f.job, fingerprint: `schedule:not_started:${f.run_key}`, kind: 'slot_not_started', severity: 'error', summary: `${labelOf(f)} did not run on its computer within ${SELF_NOT_STARTED_MIN} min`, detail: { session_url: f.session_url, starts: 'self' }, suggested_action: 'Check that the MINIPC is awake and the Claude app is open, then run the task there. A late run still claims this slot and closes this issue.' }
+      : { job: f.job, fingerprint: `schedule:not_started:${f.run_key}`, kind: 'slot_not_started', severity: 'error', summary: `${labelOf(f)} was started but the run never claimed its slot`, detail: { session_url: f.session_url }, suggested_action: 'Open the session link in DSB Admin (Flow, Schedule) to see why, then use Run now.' });
     done.push({ slot: f.slot, action: 'not_started' });
   }
   // 2. Claimed and never closed.
@@ -330,12 +336,14 @@ export async function claimRun(db, body, session, now = Date.now()) {
     const since = new Date(now - 120 * 60000).toISOString();
     // The start that launched this run: a real start (fired) before a log-only record, newest first. A log-only
     // record left from before the timer went live must not win over the start that actually opened this session.
+    // Last, a start already reported as never claimed: the late run takes it back (MINIPC tasks start late).
     fire = await db
       .prepare(
-        `SELECT * FROM schedule_fires WHERE job = ?1 AND status IN ('logged','fired') AND created_at >= ?2
-         ORDER BY CASE status WHEN 'fired' THEN 0 ELSE 1 END, id DESC LIMIT 1`
+        `SELECT * FROM schedule_fires WHERE job = ?1 AND created_at >= ?2
+           AND (status IN ('logged','fired') OR (status = 'error' AND claimed_at IS NULL AND error = ?3))
+         ORDER BY CASE status WHEN 'fired' THEN 0 WHEN 'logged' THEN 1 ELSE 2 END, id DESC LIMIT 1`
       )
-      .bind(job, since)
+      .bind(job, since, NOT_STARTED_ERROR)
       .first();
     if (!fire) {
       const slots = (await db.prepare('SELECT * FROM schedule_slots WHERE job = ?1 ORDER BY time').bind(job).all()).results || [];
@@ -347,10 +355,20 @@ export async function claimRun(db, body, session, now = Date.now()) {
     }
   }
   const row = await db
-    .prepare(`UPDATE schedule_fires SET status = 'claimed', claimed_at = ?2, claimed_by = ?3 WHERE id = ?1 AND status IN ('logged','fired','failed') RETURNING *`)
-    .bind(fire.id, new Date(now).toISOString(), session.actor)
+    .prepare(
+      `UPDATE schedule_fires SET status = 'claimed', claimed_at = ?2, claimed_by = ?3, error = NULL, finished_at = NULL
+       WHERE id = ?1 AND (status IN ('logged','fired','failed') OR (status = 'error' AND claimed_at IS NULL AND error = ?4)) RETURNING *`
+    )
+    .bind(fire.id, new Date(now).toISOString(), session.actor, NOT_STARTED_ERROR)
     .first();
   if (!row) throw new ApiError(409, 'no_slot', 'This start was claimed by another run: stop the run');
+  if (fire.status === 'error') {
+    // The late run closes the "never claimed" issue it would otherwise leave behind.
+    await db
+      .prepare(`UPDATE issues SET status = 'resolved', resolved_at = ?2, resolved_by = 'auto', resolution = ?3 WHERE fingerprint = ?1 AND status IN ('open','in_progress')`)
+      .bind(`schedule:not_started:${row.run_key}`, new Date(now).toISOString(), `The run claimed its slot late (${Math.round(minutesSince(row.fired_at || row.created_at, now))} min after the start)`)
+      .run();
+  }
   return { slot: row.slot, job: row.job, round: row.round, run_key: row.run_key, manual: !!row.manual };
 }
 

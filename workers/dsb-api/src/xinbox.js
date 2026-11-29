@@ -84,10 +84,24 @@ async function verify(request, env, raw) {
 }
 
 /** POST /webhooks/weir. Answers fast (Weir waits 10 s); 2xx even for a duplicate so Weir stops retrying. */
-export async function weirWebhook(request, env) {
+function forward(request, env, raw) {
+  const url = String(env.WEIR_FORWARD_URL || '');
+  if (!/^https:\/\/[^/]+\/webhooks\/weir$/.test(url) || url === new URL(request.url).origin + '/webhooks/weir') return null;
+  const headers = { 'content-type': 'application/json' };
+  for (const h of ['weir-signature', 'weir-timestamp', 'weir-event-id']) headers[h] = request.headers.get(h) || '';
+  return fetch(url, { method: 'POST', headers, body: raw })
+    .then((r) => { if (!r.ok) console.log(JSON.stringify({ event: 'weir_forward_failed', status: r.status })); })
+    .catch((e) => console.log(JSON.stringify({ event: 'weir_forward_failed', msg: String((e && e.message) || e).slice(0, 200) })));
+}
+
+export async function weirWebhook(request, env, ctx) {
   const raw = await request.text().catch(() => '');
   const v = await verify(request, env, raw);
   if (!v.ok) return json({ ok: false, error: v.error }, v.status);
+  // A Weir monitor has one webhook: production relays each verified delivery, unchanged, to STG
+  // (WEIR_FORWARD_URL = https://dsb-api-stg.duarte.top/webhooks/weir, same secret there), so both inboxes fill.
+  const fwd = forward(request, env, raw);
+  if (fwd && ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(fwd);
   let ev;
   try {
     ev = JSON.parse(raw);

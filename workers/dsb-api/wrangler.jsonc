@@ -12,6 +12,7 @@
 //   Pass entries "DSB API STG - INTERNAL_TOKEN / TOKEN_GROK / TOKEN_CLAUDE", never the production ones.
 // - Secrets: INTERNAL_TOKEN, TOKEN_GROK, TOKEN_CLAUDE (at least 24 characters). Never put tokens here.
 //   WEIR_WEBHOOK_SECRET: the whsec_ secret of the Weir webhook that feeds POST /webhooks/weir (migration 0014).
+//   Same value on both workers: production relays each verified delivery to STG (var WEIR_FORWARD_URL).
 {
   "$schema": "../../node_modules/wrangler/config-schema.json",
   "name": "dsb-api",
@@ -31,7 +32,7 @@
   // STG has none (account limit) and runs the timer through POST /schedule/tick. SCHEDULE_MODE log = record only.
   // Secrets (from Pass at deploy): START_URL_<JOB>, START_KEY_<JOB>, ADMIN_PUSH_TOKEN.
   "triggers": { "crons": ["*/5 * * * *"] },
-  "vars": { "DSB_ENV": "prod", "SCHEDULE_MODE": "live" }, // live since the cutover, 25 Nov 2026 09:37; push settings live in D1 (Audit tab)
+  "vars": { "DSB_ENV": "prod", "SCHEDULE_MODE": "live", "WEIR_FORWARD_URL": "https://dsb-api-stg.duarte.top/webhooks/weir" }, // live since the cutover, 25 Nov 2026 09:37; push settings live in D1 (Audit tab)
   "services": [{ "binding": "ADMIN", "service": "dsb-admin" }],
   "d1_databases": [
     {
