@@ -33,7 +33,8 @@ Tests: dsb-api `npm test` in `workers/dsb-api`; dsb-push `node --test workers/pu
 | Job | Runs | Started by |
 | --- | --- | --- |
 | Curation 07:00, Covers 08:00, Blog 08:30 / 12:30 (burst) / 17:00, LinkedIn 09:00 / 17:30 | Claude cloud tasks "DSB Curation", "DSB Covers", "DSB Blog", "DSB LinkedIn" (DSB Production environment, network secrets add the dsb-api token) | dsb-api timer (`*/5`) calls each task's API trigger |
-| X publish 09:30 / 18:00 (takedowns first), X radar 12:00 / 17:00 | Claude **local tasks on the MINIPC** "DSB X Publish", "DSB X Radar", in the desktop app's built-in browser signed in as @DSBriefing (since 27 Nov 2026; was Grok) | The tasks' own schedule; the X slots are `starts = 'self'`, so dsb-api only records the start and the run claims it |
+| X publish 09:30 / 18:00 (takedowns first) | Claude **local task on the MINIPC** "DSB X Publish", in the desktop app's built-in browser signed in as @DSBriefing (since 27 Nov 2026; was Grok) | The task's own schedule; the X publish and takedown slots are `starts = 'self'`, so dsb-api only records the start and the run claims it |
+| X radar 12:00 / 17:00 | Claude cloud task "DSB X Radar" (DSB Production environment, Weir connector; reads the Weir inbox `GET /x/inbox`) since 29 Nov 2026 (was the MINIPC task) | dsb-api timer calls its API trigger (`x_radar*` slots: `provider = 'claude', starts = 'api'`) |
 | Covers right away | Admin "Approve new" calls `POST /schedule/run {slot: covers}` when approved posts lack a cover | Admin |
 
 Skills (saved on Marcelo's account): `dsb-prod-intake` (curation, link review, scheduled X radar in section C), `dsb-prod-covers`, `dsb-prod-publish` (blog, LinkedIn via Composio), `dsb-prod-removals` (blog, LinkedIn), `dsb-prod-x-publish` (X takedowns and posts, MINIPC browser, `xapi.sh` helper), plus `dsb-stg-*` for STG.
@@ -41,14 +42,14 @@ Skills (saved on Marcelo's account): `dsb-prod-intake` (curation, link review, s
 ## dsb-api schedule (src/schedule.js)
 - Tables `schedule_slots` (slot, job, provider, round, time BRT, days, mode on/off/burst, `starts` api/self), `schedule_fires` (one per slot per day, `run_key`), `schedule_log`.
 - Every run's first call is `POST /schedule/claim {job}` (409 = not yours, stop). The run's job carries the `run_key` (`POST /jobs {job, run_key}`); a job opened without it is linked to that job's newest claimed fire in the last 3 h. Closing the job closes the fire.
-- Missed after 60 min, not started (fired, unclaimed) after 20 min, not closed after 3 h; reported as issues and Admin pushes.
+- Missed after 60 min, not started (fired, unclaimed) after 20 min (60 min for `starts = 'self'` slots), not closed after 3 h; reported as issues and Admin pushes. A late claim takes back a not-started fire and auto-resolves its issue.
 - `SCHEDULE_MODE`: `live` in prod, `log` in STG (records, starts nothing).
 
 ## Tokens (Pass vault "AI Agents"; entries hold the values)
 - `TOKEN_CLAUDE`: "DSB API - TOKEN_CLAUDE" (STG: "DSB API STG - TOKEN_CLAUDE"). Cloud tasks get it through the DSB Production environment's network secrets.
 - `TOKEN_CLAUDE_X`: "DSB API - TOKEN_CLAUDE_X" (STG: "DSB API STG - TOKEN_CLAUDE_X"). X-only scope (`src/scope.js`): X claims, X jobs, X publications, the radar's intake. On the MINIPC it is the Windows user variable `DSB_X_TOKEN` (`DSB_X_ENV=stg` for tests). On Windows, send the header through stdin and bodies from ASCII-escaped JSON files.
 - `TOKEN_GROK`: Grok (no longer runs DSB jobs since the X cutover). Grok's webhook entries "DSB API X Radar/Publish/Takedown" are kept for rollback.
-- Task triggers: "DSB API Curation/Covers/Blog/LinkedIn" (`START_URL_*`, `START_KEY_*`).
+- Task triggers: "DSB API Curation/Covers/Blog/LinkedIn" and "DSB API X Radar Claude" (`START_URL_*`, `START_KEY_*`).
 - Admin ↔ dsb-api: `INTERNAL_TOKEN`; dsb-api → Admin pushes: `ADMIN_PUSH_TOKEN` = Admin `PUSH_TOKEN`; Admin ↔ dsb-push: `BROADCAST_TOKEN`.
 
 ## Blog push (dsb-push)
@@ -56,7 +57,9 @@ Skills (saved on Marcelo's account): `dsb-prod-intake` (curation, link review, s
 - Admin › Push › Blog subscribers: list, Mine / Not mine (Marcelo's devices, N/A columns), Broadcast (typed count), Revoke without consent.
 
 ## Rollback of the X cutover (27 Nov 2026)
-Set the X slots back to `provider = 'grok', starts = 'api'` in dsb-prod and turn Grok's X tasks on; the `START_URL_X_*` / `START_KEY_X_*` secrets still hold Grok's webhooks. Turn the MINIPC X tasks off.
+Set the X slots back to `provider = 'grok', starts = 'api'` in dsb-prod and turn Grok's X tasks on. The `START_URL_X_PUBLISH` / `START_URL_X_TAKEDOWNS` secrets (and their `START_KEY_*`) still hold Grok's webhooks; `START_URL_X_RADAR` / `START_KEY_X_RADAR` now hold the Claude radar trigger (Pass "DSB API X Radar Claude"), so put Grok's back from Pass "DSB API X Radar" first. Turn the MINIPC X tasks off.
+
+Radar only, back to the MINIPC: set the `x_radar*` slots to `starts = 'self'`, turn the MINIPC "DSB X Radar" task on and the cloud task's trigger off.
 
 ## Open items
 - One week after a clean X week: revoke `TOKEN_GROK` and Grok's webhook secrets.
