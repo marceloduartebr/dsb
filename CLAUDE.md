@@ -9,7 +9,7 @@ Marcelo Duarte's security news pipeline: curation → queue (approval) → cover
 - Never show a token, key or password in chat, files, commits or memory. Pass access is read-only: Marcelo creates the entries and pastes secrets himself. Never type credentials into a web form.
 - STG never posts to real channels. Don't read production tokens for tests.
 - Permanent deletions are confirmed with him first.
-- Merge PRs only after Cursor Bugbot is clean (fix real findings first). dsb-admin: never commit to its `main`.
+- Merge PRs only after a Claude code review is clean (fix real findings first); Cursor Bugbot is no longer used (Marcelo, 2026-11-29). dsb-admin: never commit to its `main`.
 
 ## Repos and branches
 | Repo / branch | What | Deploys |
