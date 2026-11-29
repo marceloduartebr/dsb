@@ -434,13 +434,29 @@ test('self-starting slot (task on the MINIPC): the timer records the start witho
   assert.equal(c2.manual, true);
   await tick(env, at('2026-11-26T12:02:00'), fetchFn);
   assert.equal((await fires()).filter((x) => x.slot === 'x_radar' && x.run_date === '2026-11-26').length, 1, 'no second start that would later be reported');
-  // Day 3: nobody claims (MINIPC asleep): after 20 min it is reported as not started.
+  // Day 3: nobody claims (MINIPC asleep). A desktop task starts late, so 25 min is still fine; after 60 min it is
+  // reported as not started.
   await env.DB.prepare(`UPDATE schedule_fires SET status = 'done' WHERE status = 'claimed'`).run();
   await tick(env, at('2026-11-27T12:01:00'), fetchFn);
   await tick(env, at('2026-11-27T12:25:00'), fetchFn);
   f = (await fires()).find((x) => x.slot === 'x_radar' && x.run_date === '2026-11-27');
+  assert.equal(f.status, 'fired', 'a self-starting task has 60 min to claim');
+  assert.ok(!(await issues()).some((i) => i.kind === 'slot_not_started'));
+  await tick(env, at('2026-11-27T13:05:00'), fetchFn);
+  f = (await fires()).find((x) => x.slot === 'x_radar' && x.run_date === '2026-11-27');
   assert.equal(f.status, 'error');
-  assert.ok((await issues()).some((i) => i.kind === 'slot_not_started'));
+  const nsi = (await issues()).find((i) => i.kind === 'slot_not_started');
+  assert.ok(nsi && /did not run on its computer within 60 min/.test(nsi.summary));
+  // The task then runs late (the computer woke up): it takes back the same start, and the issue closes itself.
+  const c3 = await claim(at('2026-11-27T13:20:00'));
+  assert.equal(c3.run_key, '2026-11-27-1200-x_radar');
+  assert.equal(c3.manual, false);
+  f = (await fires()).filter((x) => x.slot === 'x_radar' && x.run_date === '2026-11-27');
+  assert.deepEqual(f.map((x) => [x.status, x.error]), [['claimed', null]], 'no second, manual fire');
+  const closed = await env.DB.prepare(`SELECT status, resolved_by, resolution FROM issues WHERE id = ?1`).bind(nsi.id).first();
+  assert.equal(closed.status, 'resolved');
+  assert.equal(closed.resolved_by, 'auto');
+  assert.match(closed.resolution, /claimed its slot late \(79 min/);
   const r = await call('POST', '/schedule/run', { slot: 'x_radar' }, { internal: true });
   assert.equal(r.status, 409);
   assert.equal(r.body.error, 'self_start');

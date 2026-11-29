@@ -92,3 +92,31 @@ test('webhook: run failure becomes an issue; the X token can read the inbox', as
   assert.equal((await call('GET', '/x/inbox?since=2026-11-28T00:00:00Z', null, CLAUDE_X)).status, 200);
   assert.equal((await hook({ id: 'evt_5', type: 'webhook.test', data: {} })).status, 200);
 });
+
+test('webhook: production relays each verified delivery, unchanged, to WEIR_FORWARD_URL; a bad signature is not relayed', async () => {
+  const { hook, env } = setup();
+  env.WEIR_FORWARD_URL = 'https://dsb-api-stg.example/webhooks/weir';
+  const sent = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => { sent.push({ url: String(url), init }); return new Response('{}', { status: 200 }); };
+  const waits = [];
+  const ctx = { waitUntil: (p) => waits.push(p) };
+  try {
+    const ev = event('evt_fwd', [post('2126734751381823585', 'x https://t.co/a')]);
+    const raw = JSON.stringify(ev);
+    const ts = Math.floor(Date.now() / 1000);
+    const headers = { 'content-type': 'application/json', 'weir-timestamp': String(ts), 'weir-event-id': ev.id, 'weir-signature': await signWeir(SECRET, ts, ev.id, raw) };
+    const res = await handle(new Request('https://dsb-api/webhooks/weir', { method: 'POST', headers, body: raw }), env, ctx);
+    assert.equal(res.status, 200);
+    await Promise.all(waits);
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].url, env.WEIR_FORWARD_URL);
+    assert.equal(sent[0].init.body, raw);
+    assert.equal(sent[0].init.headers['weir-signature'], headers['weir-signature']);
+    assert.equal(sent[0].init.headers['weir-event-id'], 'evt_fwd');
+    assert.equal((await hook(ev, { sig: 'ab'.repeat(32) })).status, 401);
+    assert.equal(sent.length, 1, 'unsigned deliveries are not relayed');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
