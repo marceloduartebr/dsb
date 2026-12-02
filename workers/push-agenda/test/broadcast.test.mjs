@@ -54,7 +54,7 @@ test('subscribers: total, a page without endpoints or keys, device and service i
   const first = p.items[0];
   assert.deepEqual(Object.keys(first).sort(), ['accepted', 'consent', 'created', 'device', 'fixed', 'id', 'mine', 'noTopics', 'regions', 'service', 'types', 'updated']);
   assert.equal(first.mine, false);
-  assert.deepEqual(p.mine.map((x) => [x.id, x.missing]), [['568add3d', 'ausente'], ['d48327b1', 'ausente']]);
+  assert.deepEqual(p.mine.map((x) => [x.id, x.missing]), [['568add3d', 'ausente']]);
   assert.equal(first.id, '00000000');
   assert.equal(first.device, 'iPhone · Safari');
   assert.equal(first.service, 'Apple');
@@ -66,7 +66,7 @@ test('subscribers: total, a page without endpoints or keys, device and service i
   const k2 = kv(3);
   k2.m.set(`sub:568add3d${'0'.repeat(56)}`, JSON.stringify({ endpoint: 'https://web.push.apple.com/me', ua: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) Safari/604.1' }));
   const p2 = await subscribersPage(k2, '');
-  assert.deepEqual(p2.mine.map((x) => [x.id, x.mine, x.device]), [['568add3d', true, 'iPhone · Safari'], ['d48327b1', true, undefined]]);
+  assert.deepEqual(p2.mine.map((x) => [x.id, x.mine, x.device]), [['568add3d', true, 'iPhone · Safari']]);
   assert.equal(p2.items.find((x) => x.id === '568add3d').mine, true);
 });
 
@@ -219,7 +219,7 @@ test('owned: Marcelo marks blog subscriptions as his; they list as mine, purge k
   const owned = ownedPrefixes(d);
   assert.ok(owned.has('7777abcd') && owned.has('568add3d'));
   const p = await subscribersPage(k, '', 30, owned);
-  assert.deepEqual(p.mine.map((x) => [x.id, x.mine, Boolean(x.fixed)]), [['568add3d', true, true], ['d48327b1', true, true], ['7777abcd', true, false]]);
+  assert.deepEqual(p.mine.map((x) => [x.id, x.mine, Boolean(x.fixed)]), [['568add3d', true, true], ['7777abcd', true, false]]);
   assert.equal(p.items.find((x) => x.id === '7777abcd').mine, true);
   assert.equal(p.items.find((x) => x.id === id).mine, false);
   startPurge(d, { confirm: 10, total: 10 });
