@@ -25,6 +25,7 @@ import {
   recentBroadcasts,
   startBroadcast,
   startPurge,
+  startCleanup,
   ownedPrefixes,
   markOwned,
   subscribersPage,
@@ -300,6 +301,17 @@ export class AgendaPush extends DurableObject {
     const total = (await subscribersPage(this.env.DSB_PUSH, '', 1)).total;
     const r = startPurge(this.db(), { sentBy, confirm, total });
     logEvento('purge', { resultado: r.ok ? 'iniciado' : r.erro, total });
+    if (r.ok) {
+      await this.ctx.storage.put('broadcastAt', Date.now());
+      await this.schedule();
+    }
+    return r;
+  }
+
+  async cleanupStart({ sentBy, confirm }) {
+    const total = (await subscribersPage(this.env.DSB_PUSH, '', 1)).total;
+    const r = startCleanup(this.db(), { sentBy, confirm, total });
+    logEvento('cleanup', { resultado: r.ok ? 'iniciado' : r.erro, total });
     if (r.ok) {
       await this.ctx.storage.put('broadcastAt', Date.now());
       await this.schedule();

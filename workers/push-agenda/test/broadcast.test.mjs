@@ -3,7 +3,7 @@ import test from 'node:test';
 import { banco } from './util-banco.mjs';
 import {
   BATCH, BROADCAST_TAG, activeBroadcast, broadcastPass, cancelBroadcast, createBroadcastSchema, deviceOf, recentBroadcasts,
-  serviceOf, startBroadcast, startPurge, subscriberView, subscribersPage, validateMessage, markOwned, ownedPrefixes
+  serviceOf, startBroadcast, startPurge, startCleanup, followsNothing, subscriberView, subscribersPage, validateMessage, markOwned, ownedPrefixes
 } from '../src/broadcast.js';
 import { tratarPedido } from '../src/pedido.js';
 
@@ -52,7 +52,7 @@ test('subscribers: total, a page without endpoints or keys, device and service i
   assert.equal(p.items.length, 30);
   assert.ok(p.cursor);
   const first = p.items[0];
-  assert.deepEqual(Object.keys(first).sort(), ['accepted', 'consent', 'created', 'device', 'fixed', 'id', 'mine', 'regions', 'service', 'types', 'updated']);
+  assert.deepEqual(Object.keys(first).sort(), ['accepted', 'consent', 'created', 'device', 'fixed', 'id', 'mine', 'noTopics', 'regions', 'service', 'types', 'updated']);
   assert.equal(first.mine, false);
   assert.deepEqual(p.mine.map((x) => [x.id, x.missing]), [['568add3d', 'ausente'], ['d48327b1', 'ausente']]);
   assert.equal(first.id, '00000000');
@@ -238,4 +238,53 @@ test('route: /admin/subscribers/mine reaches the agenda', async () => {
   const r = await tratarPedido(new Request('https://p.test/admin/subscribers/mine', { method: 'POST', headers: { Authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' }, body: JSON.stringify({ id: 'abcd1234', mine: true, by: 'm' }) }), { BROADCAST_TOKEN: TOKEN }, agenda);
   assert.equal(r.status, 200);
   assert.deepEqual(calls, [{ id: 'abcd1234', mine: true, by: 'm' }]);
+});
+
+test('followsNothing: empty types, empty or unknown regions, or no briefing topic; missing filters follow everything', () => {
+  assert.equal(followsNothing({ topicos: ['edicao'], tipos: ['incidente'], regioes: ['br'] }), false);
+  assert.equal(followsNothing({ endpoint: 'x' }), false, 'old subscriptions without filters follow all');
+  assert.equal(followsNothing({ topicos: ['edicao'], tipos: [], regioes: ['br'] }), true);
+  assert.equal(followsNothing({ topicos: ['edicao'], tipos: ['incidente'], regioes: [] }), true);
+  assert.equal(followsNothing({ topicos: ['edicao'], regioes: ['xx', 'toString'] }), true);
+  assert.equal(followsNothing({ topicos: [] }), true);
+  assert.equal(followsNothing(null), false);
+  assert.equal(subscriberView(`sub:${'1'.repeat(64)}`, JSON.stringify({ endpoint: 'https://web.push.apple.com/a', tipos: [] })).noTopics, true);
+  assert.equal(subscriberView(`sub:${'1'.repeat(64)}`, JSON.stringify({ endpoint: 'https://web.push.apple.com/a' })).noTopics, false);
+});
+
+test('cleanup: removes only readable subscriptions that follow no topic, keeps yours and unreadable ones, sends nothing', async () => {
+  const d = db();
+  const k = kv(20);
+  for (const [i, patch] of [[2, { tipos: [] }], [5, { regioes: [] }], [9, { topicos: [] }]]) {
+    const key = `sub:${String(i).padStart(64, '0')}`;
+    k.m.set(key, JSON.stringify({ ...JSON.parse(k.m.get(key)), ...patch }));
+  }
+  k.m.set(`sub:${'f'.repeat(64)}`, '{bad');
+  k.m.set(`sub:568add3d${'0'.repeat(56)}`, JSON.stringify({ endpoint: 'https://web.push.apple.com/me', tipos: [] }));
+  assert.equal(startCleanup(d, { confirm: 3, total: 22 }).erro, 'confirm_mismatch');
+  assert.equal(startCleanup(d, { confirm: 22, total: 22, sentBy: 'm@x' }).ok, true);
+  assert.equal(startPurge(d, { confirm: 22, total: 22 }).erro, 'broadcast_running', 'one job at a time');
+  let sends = 0;
+  let r;
+  let passes = 0;
+  do { r = await broadcastPass(d, {}, { kv: k, send: async () => { sends++; return { classe: 'ok' }; } }); passes++; } while (r.continue && passes < 10);
+  assert.equal(sends, 0);
+  const b = recentBroadcasts(d)[0];
+  assert.equal(b.kind, 'cleanup');
+  assert.equal(b.state, 'done');
+  assert.equal(b.sent, 3);
+  assert.equal(b.failed, 19);
+  assert.equal(k.m.size, 19);
+  for (const i of [2, 5, 9]) assert.equal(k.m.has(`sub:${String(i).padStart(64, '0')}`), false);
+});
+
+test('route: subscribers/cleanup reaches the agenda with the typed count, behind BROADCAST_TOKEN', async () => {
+  const calls = [];
+  const agenda = { cleanupStart: async (x) => { calls.push(x); return { ok: true }; } };
+  const env = { BROADCAST_TOKEN: TOKEN };
+  const req = (h) => new Request('https://p.test/admin/subscribers/cleanup', { method: 'POST', headers: h, body: JSON.stringify({ confirm: 7, by: 'm' }) });
+  assert.equal((await tratarPedido(req({}), env, agenda)).status, 401);
+  const r = await tratarPedido(req({ Authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' }), env, agenda);
+  assert.equal(r.status, 200);
+  assert.deepEqual(calls, [{ sentBy: 'm', confirm: 7 }]);
 });
