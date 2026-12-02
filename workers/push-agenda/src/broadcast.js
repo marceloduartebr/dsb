@@ -137,6 +137,25 @@ export function markOwned(db, { id, mine, by = '', now = new Date() }) {
   return { ok: true };
 }
 
+/**
+ * POST /admin/subscribers/remove {id}: deletes one blog subscription by its 8-hex id (the prefix Admin shows) and
+ * drops a "mine" mark on it. The prefix must match exactly one key. A marked id with no subscription left is only
+ * unmarked. The fixed alert allowlist lives in alerta.js: its record can be deleted, its entry stays until the code
+ * changes. Returns {ok, removed, unmarked}.
+ */
+export async function removeSubscriber(db, kv, { id }) {
+  const p = String(id || '').toLowerCase();
+  if (!/^[0-9a-f]{8}$/.test(p)) return { ok: false, erro: 'id', message: 'Unknown subscriber id.' };
+  const page = await kv.list({ prefix: `sub:${p}`, limit: 2 });
+  const keys = (page.keys || []).map((k) => k.name).filter((n) => /^sub:[0-9a-f]{64}$/.test(n));
+  if (keys.length > 1) return { ok: false, erro: 'ambiguous', message: 'More than one subscription starts with this id.' };
+  const marked = db.exec(`SELECT prefix FROM owned WHERE prefix = ?`, [p]).length > 0;
+  if (!keys.length && !marked) return { ok: false, erro: 'id', message: 'No subscription with this id.' };
+  if (keys.length) await kv.delete(keys[0]);
+  if (marked) db.exec(`DELETE FROM owned WHERE prefix = ?`, [p]);
+  return { ok: true, removed: keys.length === 1, unmarked: marked };
+}
+
 /** One subscriber as Admin shows it: never the endpoint or keys. */
 export function subscriberView(key, raw, owned = new Set(ALERTA_PREFIXOS)) {
   let s = null;

@@ -8,7 +8,7 @@ import { logEvento } from './log.js';
  * exatamente 1 chave do KV. Nunca faz fan-out, nunca aceita destino vindo do pedido,
  * nunca apaga inscrição (expirada só é relatada), não toca no dedupe dos briefings.
  */
-export const ALERTA_PREFIXOS = Object.freeze(['568add3d', 'd48327b1']);
+export const ALERTA_PREFIXOS = Object.freeze(['568add3d']); // d48327b1 (old device) dropped 2026-12-02
 export const ALERTA_TAG = 'dsb-auditor';
 const SITE = 'https://dsb.duarte.top';
 const CAMPOS = new Set(['titulo', 'texto', 'url']);

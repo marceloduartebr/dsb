@@ -25,8 +25,8 @@ const req = (corpo, token = TOKEN_A, method = 'POST') => new Request('https://w/
   method, headers: { Authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: method === 'POST' ? JSON.stringify(corpo) : undefined,
 });
 
-test('allowlist fixa tem exatamente os 2 prefixos do Marcelo', () => {
-  assert.deepEqual([...ALERTA_PREFIXOS], ['568add3d', 'd48327b1']);
+test('allowlist fixa tem exatamente o prefixo do Marcelo (d48327b1 saiu em 2026-12-02)', () => {
+  assert.deepEqual([...ALERTA_PREFIXOS], ['568add3d']);
   assert.throws(() => ALERTA_PREFIXOS.push('ffffffff'));
 });
 
@@ -41,25 +41,26 @@ test('validação: título/texto obrigatórios, url só do site, campos extras r
   assert.equal(validarAlerta({ titulo: 'T', texto: 'x' }).payload.tag, 'dsb-auditor');
 });
 
-test('envia só para as 2 inscrições, nunca para outras, sem gravar nem apagar no KV', async () => {
+test('envia só para a inscrição da allowlist, nunca para outras (nem a antiga d48327b1), sem gravar nem apagar no KV', async () => {
   const k = kv([A, B, OUTRO]);
   const enviados = [];
   const r = await enviarAlerta(env(k), { titulo: 'T', texto: 'x' }, {
     enviar: async ({ registro }) => { enviados.push(registro.endpoint); return { classe: 'ok', status: 201 }; },
   });
-  assert.equal(r.enviados, 2);
-  assert.deepEqual(enviados.sort(), ['https://push.example/568a', 'https://push.example/d483']);
-  assert.deepEqual(r.destinos.map((d) => d.destino), ['sub:568add3d…', 'sub:d48327b1…']);
+  assert.equal(r.enviados, 1);
+  assert.deepEqual(enviados, ['https://push.example/568a']);
+  assert.deepEqual(r.destinos.map((d) => d.destino), ['sub:568add3d…']);
   assert.ok(!JSON.stringify(r).includes('aaaa'));
   assert.equal(k.ops.put, 0);
   assert.equal(k.ops.delete, 0);
 });
 
 test('prefixo ausente ou ambíguo não envia; expirado é só relatado', async () => {
-  const k = kv([A, `sub:d48327b1${'1'.repeat(56)}`, `sub:d48327b1${'2'.repeat(56)}`]);
-  const r = await enviarAlerta(env(k), { titulo: 'T', texto: 'x' }, { enviar: async () => ({ classe: 'expirado', status: 410 }) });
-  assert.deepEqual(r.destinos.map((d) => [d.destino, d.classe]), [['sub:568add3d…', 'expirado'], ['sub:d48327b1…', 'nao_enviado']]);
-  assert.equal(r.destinos[1].motivo, 'ambiguo');
+  const r = await enviarAlerta(env(kv([A])), { titulo: 'T', texto: 'x' }, { enviar: async () => ({ classe: 'expirado', status: 410 }) });
+  assert.deepEqual(r.destinos.map((d) => [d.destino, d.classe]), [['sub:568add3d…', 'expirado']]);
+  const k = kv([`sub:568add3d${'1'.repeat(56)}`, `sub:568add3d${'2'.repeat(56)}`]);
+  const r2 = await enviarAlerta(env(k), { titulo: 'T', texto: 'x' }, { enviar: async () => ({ classe: 'ok', status: 201 }) });
+  assert.deepEqual(r2.destinos.map((d) => [d.destino, d.classe, d.motivo]), [['sub:568add3d…', 'nao_enviado', 'ambiguo']]);
   assert.equal(k.ops.delete, 0);
   const vazio = await resolverAllowlist(kv([]));
   assert.ok(vazio.every((x) => x.erro === 'ausente'));

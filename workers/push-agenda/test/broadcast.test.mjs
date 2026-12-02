@@ -3,7 +3,7 @@ import test from 'node:test';
 import { banco } from './util-banco.mjs';
 import {
   BATCH, BROADCAST_TAG, activeBroadcast, broadcastPass, cancelBroadcast, createBroadcastSchema, deviceOf, recentBroadcasts,
-  serviceOf, startBroadcast, startPurge, startCleanup, followsNothing, subscriberView, subscribersPage, validateMessage, markOwned, ownedPrefixes
+  serviceOf, startBroadcast, startPurge, startCleanup, followsNothing, removeSubscriber, subscriberView, subscribersPage, validateMessage, markOwned, ownedPrefixes
 } from '../src/broadcast.js';
 import { tratarPedido } from '../src/pedido.js';
 
@@ -54,7 +54,7 @@ test('subscribers: total, a page without endpoints or keys, device and service i
   const first = p.items[0];
   assert.deepEqual(Object.keys(first).sort(), ['accepted', 'consent', 'created', 'device', 'fixed', 'id', 'mine', 'noTopics', 'regions', 'service', 'types', 'updated']);
   assert.equal(first.mine, false);
-  assert.deepEqual(p.mine.map((x) => [x.id, x.missing]), [['568add3d', 'ausente'], ['d48327b1', 'ausente']]);
+  assert.deepEqual(p.mine.map((x) => [x.id, x.missing]), [['568add3d', 'ausente']]);
   assert.equal(first.id, '00000000');
   assert.equal(first.device, 'iPhone · Safari');
   assert.equal(first.service, 'Apple');
@@ -66,7 +66,7 @@ test('subscribers: total, a page without endpoints or keys, device and service i
   const k2 = kv(3);
   k2.m.set(`sub:568add3d${'0'.repeat(56)}`, JSON.stringify({ endpoint: 'https://web.push.apple.com/me', ua: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) Safari/604.1' }));
   const p2 = await subscribersPage(k2, '');
-  assert.deepEqual(p2.mine.map((x) => [x.id, x.mine, x.device]), [['568add3d', true, 'iPhone · Safari'], ['d48327b1', true, undefined]]);
+  assert.deepEqual(p2.mine.map((x) => [x.id, x.mine, x.device]), [['568add3d', true, 'iPhone · Safari']]);
   assert.equal(p2.items.find((x) => x.id === '568add3d').mine, true);
 });
 
@@ -219,7 +219,7 @@ test('owned: Marcelo marks blog subscriptions as his; they list as mine, purge k
   const owned = ownedPrefixes(d);
   assert.ok(owned.has('7777abcd') && owned.has('568add3d'));
   const p = await subscribersPage(k, '', 30, owned);
-  assert.deepEqual(p.mine.map((x) => [x.id, x.mine, Boolean(x.fixed)]), [['568add3d', true, true], ['d48327b1', true, true], ['7777abcd', true, false]]);
+  assert.deepEqual(p.mine.map((x) => [x.id, x.mine, Boolean(x.fixed)]), [['568add3d', true, true], ['7777abcd', true, false]]);
   assert.equal(p.items.find((x) => x.id === '7777abcd').mine, true);
   assert.equal(p.items.find((x) => x.id === id).mine, false);
   startPurge(d, { confirm: 10, total: 10 });
@@ -288,4 +288,33 @@ test('route: subscribers/cleanup reaches the agenda with the typed count, behind
   const r = await tratarPedido(req({ Authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' }), env, agenda);
   assert.equal(r.status, 200);
   assert.deepEqual(calls, [{ sentBy: 'm', confirm: 7 }]);
+});
+
+test('remove: deletes one subscription by its 8-hex id and its mine mark; a marked id with nothing left is only unmarked', async () => {
+  const d = db();
+  const k = kv(3);
+  const key = `sub:94027d1d${'0'.repeat(56)}`;
+  k.m.set(key, JSON.stringify({ endpoint: 'https://web.push.apple.com/old', topicos: ['edicao'] }));
+  markOwned(d, { id: '94027d1d', mine: true });
+  assert.equal((await removeSubscriber(d, k, { id: 'nothex' })).erro, 'id');
+  assert.equal((await removeSubscriber(d, k, { id: '00000000' })).erro, 'ambiguous', 'kv(3) keys all start with 00000000');
+  assert.deepEqual(await removeSubscriber(d, k, { id: '94027D1D' }), { ok: true, removed: true, unmarked: true });
+  assert.equal(k.m.has(key), false);
+  assert.equal(ownedPrefixes(d).has('94027d1d'), false);
+  assert.equal((await removeSubscriber(d, k, { id: '94027d1d' })).erro, 'id');
+  markOwned(d, { id: 'abcdef01', mine: true });
+  assert.deepEqual(await removeSubscriber(d, k, { id: 'abcdef01' }), { ok: true, removed: false, unmarked: true });
+  const fixedKey = `sub:d48327b1${'0'.repeat(56)}`;
+  k.m.set(fixedKey, '{}');
+  assert.deepEqual(await removeSubscriber(d, k, { id: 'd48327b1' }), { ok: true, removed: true, unmarked: false });
+});
+
+test('route: subscribers/remove reaches the agenda behind BROADCAST_TOKEN', async () => {
+  const calls = [];
+  const agenda = { removeOne: async (x) => { calls.push(x); return { ok: true, removed: true }; } };
+  const env = { BROADCAST_TOKEN: TOKEN };
+  const req = (h) => new Request('https://p.test/admin/subscribers/remove', { method: 'POST', headers: h, body: JSON.stringify({ id: '94027d1d', by: 'm' }) });
+  assert.equal((await tratarPedido(req({}), env, agenda)).status, 401);
+  assert.equal((await tratarPedido(req({ Authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' }), env, agenda)).status, 200);
+  assert.deepEqual(calls, [{ id: '94027d1d', by: 'm' }]);
 });
