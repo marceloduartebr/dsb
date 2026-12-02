@@ -26,6 +26,7 @@ import {
   startBroadcast,
   startPurge,
   startCleanup,
+  removeSubscriber,
   ownedPrefixes,
   markOwned,
   subscribersPage,
@@ -305,6 +306,12 @@ export class AgendaPush extends DurableObject {
       await this.ctx.storage.put('broadcastAt', Date.now());
       await this.schedule();
     }
+    return r;
+  }
+
+  async removeOne({ id, by }) {
+    const r = await removeSubscriber(this.db(), this.env.DSB_PUSH, { id });
+    logEvento('remove', { resultado: r.ok ? (r.removed ? 'apagado' : 'desmarcado') : r.erro, por: String(by || '').slice(0, 80) });
     return r;
   }
 
