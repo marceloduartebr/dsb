@@ -242,14 +242,15 @@ test('route: /admin/subscribers/mine reaches the agenda', async () => {
 
 test('followsNothing: empty types, empty or unknown regions, or no briefing topic; missing filters follow everything', () => {
   assert.equal(followsNothing({ topicos: ['edicao'], tipos: ['incidente'], regioes: ['br'] }), false);
-  assert.equal(followsNothing({ endpoint: 'x' }), false, 'old subscriptions without filters follow all');
+  assert.equal(followsNothing({ topicos: ['edicao'], endpoint: 'x' }), false, 'no types or regions filter = all');
+  assert.equal(followsNothing({ endpoint: 'x' }), true, 'no topicos: the sender skips it');
   assert.equal(followsNothing({ topicos: ['edicao'], tipos: [], regioes: ['br'] }), true);
   assert.equal(followsNothing({ topicos: ['edicao'], tipos: ['incidente'], regioes: [] }), true);
   assert.equal(followsNothing({ topicos: ['edicao'], regioes: ['xx', 'toString'] }), true);
   assert.equal(followsNothing({ topicos: [] }), true);
   assert.equal(followsNothing(null), false);
   assert.equal(subscriberView(`sub:${'1'.repeat(64)}`, JSON.stringify({ endpoint: 'https://web.push.apple.com/a', tipos: [] })).noTopics, true);
-  assert.equal(subscriberView(`sub:${'1'.repeat(64)}`, JSON.stringify({ endpoint: 'https://web.push.apple.com/a' })).noTopics, false);
+  assert.equal(subscriberView(`sub:${'1'.repeat(64)}`, JSON.stringify({ endpoint: 'https://web.push.apple.com/a', topicos: ['edicao'] })).noTopics, false);
 });
 
 test('cleanup: removes only readable subscriptions that follow no topic, keeps yours and unreadable ones, sends nothing', async () => {

@@ -36,7 +36,8 @@ export function createBroadcastSchema(db) {
   )`);
   // Blog subscriptions Marcelo marked as his own in Admin (8-hex id prefix), besides the fixed alert allowlist.
   db.exec(`CREATE TABLE IF NOT EXISTS owned (prefix TEXT PRIMARY KEY, marked_by TEXT, marked_at TEXT NOT NULL)`);
-  // kind: 'broadcast' (a push to everyone) or 'purge' (delete subscriptions without the current consent).
+  // kind: 'broadcast' (a push to everyone), 'purge' (delete subscriptions without the current consent) or 'cleanup'
+  // (delete subscriptions that follow no topic).
   try {
     db.exec(`ALTER TABLE broadcasts ADD COLUMN kind TEXT NOT NULL DEFAULT 'broadcast'`);
   } catch {
@@ -102,12 +103,13 @@ export function serviceOf(endpoint = '') {
 }
 
 /**
- * A readable subscription that can never match a briefing push: it no longer follows the briefing topic, or its
- * types or regions filter is an empty list (or names no known region). Missing filters mean "all", so they follow.
+ * A readable subscription that can never match a briefing push, judged as the sender does (inscricaoCompativel):
+ * it does not follow the briefing topic (topicos missing or without it), or its types or regions filter is an empty
+ * list (or names no known region). Missing types or regions mean "all", so those still follow.
  */
 export function followsNothing(rec) {
   if (!rec || typeof rec !== 'object') return false;
-  if (Array.isArray(rec.topicos) && !rec.topicos.includes(TOPICO)) return true;
+  if (!Array.isArray(rec.topicos) || !rec.topicos.includes(TOPICO)) return true;
   if (Array.isArray(rec.tipos) && !rec.tipos.length) return true;
   if (Array.isArray(rec.regioes) && !rec.regioes.some((r) => Object.hasOwn(REGIOES, r))) return true;
   return false;
@@ -217,7 +219,7 @@ export function startBroadcast(db, env, { payload, sentBy, confirm, total, now =
  * `confirm` must be the current subscriber count. In the row: sent = revoked, failed = kept (consented).
  */
 export function startPurge(db, { sentBy, confirm, total, now = new Date() }) {
-  if (activeBroadcast(db)) return { ok: false, erro: 'broadcast_running', message: 'A broadcast or revoke is already running.' };
+  if (activeBroadcast(db)) return { ok: false, erro: 'broadcast_running', message: 'A broadcast, revoke or clean-up is already running.' };
   if (!Number.isInteger(total) || total < 1) return { ok: false, erro: 'no_subscribers', message: 'There are no subscribers.' };
   if (Number(confirm) !== total) return { ok: false, erro: 'confirm_mismatch', message: `Type the subscriber count (${total}) to confirm.` };
   db.exec(
@@ -233,7 +235,7 @@ export function startPurge(db, { sentBy, confirm, total, now = new Date() }) {
  * `confirm` must be the current subscriber count. In the row: sent = removed, failed = kept.
  */
 export function startCleanup(db, { sentBy, confirm, total, now = new Date() }) {
-  if (activeBroadcast(db)) return { ok: false, erro: 'broadcast_running', message: 'A broadcast or revoke is already running.' };
+  if (activeBroadcast(db)) return { ok: false, erro: 'broadcast_running', message: 'A broadcast, revoke or clean-up is already running.' };
   if (!Number.isInteger(total) || total < 1) return { ok: false, erro: 'no_subscribers', message: 'There are no subscribers.' };
   if (Number(confirm) !== total) return { ok: false, erro: 'confirm_mismatch', message: `Type the subscriber count (${total}) to confirm.` };
   db.exec(
