@@ -81,6 +81,10 @@ export async function tratarPedido(request, env, agenda, deps = {}) {
         const r = await agenda.purgeStart({ sentBy: String(lidoB.corpo.by || ''), confirm: lidoB.corpo.confirm });
         return json(r, r.ok ? 200 : 409);
       }
+      if (path === '/admin/subscribers/cleanup') {
+        const r = await agenda.cleanupStart({ sentBy: String(lidoB.corpo.by || ''), confirm: lidoB.corpo.confirm });
+        return json(r, r.ok ? 200 : 409);
+      }
       const v = validateMessage(lidoB.corpo);
       if (v.erro) return json({ ok: false, erro: v.erro }, 400);
       if (path === '/admin/broadcast/test') {

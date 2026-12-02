@@ -7,6 +7,8 @@ import { pushSendOn } from './logica.js';
 import { tokensIguais } from './auth.js';
 import { listarTodasChaves } from './kv-lista.js';
 import { ALERTA_PREFIXOS, resolverAllowlist } from './alerta.js';
+import { REGIOES } from './filtros.js';
+import { TOPICO } from './constantes.js';
 
 export const SITE = 'https://dsb.duarte.top';
 export const BATCH = 8; // per pass: 1 list + 8 gets + 8 sends + up to 8 deletes = 25 subrequests
@@ -34,7 +36,8 @@ export function createBroadcastSchema(db) {
   )`);
   // Blog subscriptions Marcelo marked as his own in Admin (8-hex id prefix), besides the fixed alert allowlist.
   db.exec(`CREATE TABLE IF NOT EXISTS owned (prefix TEXT PRIMARY KEY, marked_by TEXT, marked_at TEXT NOT NULL)`);
-  // kind: 'broadcast' (a push to everyone) or 'purge' (delete subscriptions without the current consent).
+  // kind: 'broadcast' (a push to everyone), 'purge' (delete subscriptions without the current consent) or 'cleanup'
+  // (delete subscriptions that follow no topic).
   try {
     db.exec(`ALTER TABLE broadcasts ADD COLUMN kind TEXT NOT NULL DEFAULT 'broadcast'`);
   } catch {
@@ -99,6 +102,19 @@ export function serviceOf(endpoint = '') {
   return 'other';
 }
 
+/**
+ * A readable subscription that can never match a briefing push, judged as the sender does (inscricaoCompativel):
+ * it does not follow the briefing topic (topicos missing or without it), or its types or regions filter is an empty
+ * list (or names no known region). Missing types or regions mean "all", so those still follow.
+ */
+export function followsNothing(rec) {
+  if (!rec || typeof rec !== 'object') return false;
+  if (!Array.isArray(rec.topicos) || !rec.topicos.includes(TOPICO)) return true;
+  if (Array.isArray(rec.tipos) && !rec.tipos.length) return true;
+  if (Array.isArray(rec.regioes) && !rec.regioes.some((r) => Object.hasOwn(REGIOES, r))) return true;
+  return false;
+}
+
 export const MAX_OWNED = 6; // keeps a subscribers page within the subrequest budget
 
 /** Marcelo's own blog subscriptions: the fixed alert allowlist plus the ones marked in Admin. */
@@ -144,7 +160,8 @@ export function subscriberView(key, raw, owned = new Set(ALERTA_PREFIXOS)) {
     types: Array.isArray(s.tipos) ? s.tipos : null,
     regions: Array.isArray(s.regioes) ? s.regioes : null,
     consent: typeof s.termo === 'string' ? s.termo : null,
-    accepted: typeof s.aceito_em === 'string' ? s.aceito_em : null
+    accepted: typeof s.aceito_em === 'string' ? s.aceito_em : null,
+    noTopics: followsNothing(s)
   };
 }
 
@@ -202,12 +219,28 @@ export function startBroadcast(db, env, { payload, sentBy, confirm, total, now =
  * `confirm` must be the current subscriber count. In the row: sent = revoked, failed = kept (consented).
  */
 export function startPurge(db, { sentBy, confirm, total, now = new Date() }) {
-  if (activeBroadcast(db)) return { ok: false, erro: 'broadcast_running', message: 'A broadcast or revoke is already running.' };
+  if (activeBroadcast(db)) return { ok: false, erro: 'broadcast_running', message: 'A broadcast, revoke or clean-up is already running.' };
   if (!Number.isInteger(total) || total < 1) return { ok: false, erro: 'no_subscribers', message: 'There are no subscribers.' };
   if (Number(confirm) !== total) return { ok: false, erro: 'confirm_mismatch', message: `Type the subscriber count (${total}) to confirm.` };
   db.exec(
     `INSERT INTO broadcasts (kind, title, body, url, sent_by, created_at, state, total) VALUES ('purge', ?, '', '', ?, ?, 'sending', ?)`,
     [`Revoke subscriptions without consent v${TERMS_VERSION}`, String(sentBy || '').slice(0, 120) || null, now.toISOString(), total]
+  );
+  return { ok: true, broadcast: activeBroadcast(db) };
+}
+
+/**
+ * Starts a clean-up: deletes every subscription that follows no topic (followsNothing), in the same batches and lane
+ * as a broadcast. Sends nothing, so PUSH_SEND does not apply. Marcelo's own devices and unreadable records stay.
+ * `confirm` must be the current subscriber count. In the row: sent = removed, failed = kept.
+ */
+export function startCleanup(db, { sentBy, confirm, total, now = new Date() }) {
+  if (activeBroadcast(db)) return { ok: false, erro: 'broadcast_running', message: 'A broadcast, revoke or clean-up is already running.' };
+  if (!Number.isInteger(total) || total < 1) return { ok: false, erro: 'no_subscribers', message: 'There are no subscribers.' };
+  if (Number(confirm) !== total) return { ok: false, erro: 'confirm_mismatch', message: `Type the subscriber count (${total}) to confirm.` };
+  db.exec(
+    `INSERT INTO broadcasts (kind, title, body, url, sent_by, created_at, state, total) VALUES ('cleanup', ?, '', '', ?, ?, 'sending', ?)`,
+    ['Remove subscriptions that follow no topic', String(sentBy || '').slice(0, 120) || null, now.toISOString(), total]
   );
   return { ok: true, broadcast: activeBroadcast(db) };
 }
@@ -228,8 +261,9 @@ export async function broadcastPass(db, env, deps, now = new Date()) {
   const b = activeBroadcast(db);
   if (!b) return { continue: false };
   const purge = b.kind === 'purge';
-  const owned = purge ? ownedPrefixes(db) : null;
-  if (!purge && !pushSendOn(env)) {
+  const cleanup = b.kind === 'cleanup';
+  const owned = purge || cleanup ? ownedPrefixes(db) : null;
+  if (!purge && !cleanup && !pushSendOn(env)) {
     db.exec(`UPDATE broadcasts SET state = 'stopped', note = 'PUSH_SEND turned off while sending', finished_at = ? WHERE id = ? AND state = 'sending'`, [now.toISOString(), b.id]);
     return { continue: false };
   }
@@ -254,6 +288,14 @@ export async function broadcastPass(db, env, deps, now = new Date()) {
         await deps.kv.delete(k.name);
         sent++;
       }
+      continue;
+    }
+    if (cleanup) {
+      // Only readable subscriptions that follow no topic go; Marcelo's own stay whatever their filters.
+      if (followsNothing(rec) && !owned.has(k.name.slice(4, 12))) {
+        await deps.kv.delete(k.name);
+        sent++;
+      } else failed++;
       continue;
     }
     if (!rec || !rec.endpoint) {
