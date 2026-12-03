@@ -9,7 +9,7 @@ import { SITE } from './constantes.js';
 export const HOST_ATALHO = 'dsba.duarte.top';
 export const HOST_PAINEL = 'dsb-auditor.duarte.top';
 import { dispararFilaPush } from './fila-push.js';
-import { usesApi, resolveIssue, issuesAgora } from './fila-api.js';
+import { usesApi, resolveIssue, issuesAgora, actOnXPublication } from './fila-api.js';
 import { ERRO_EN } from './i18n.js';
 
 function json(obj, status = 200) {
@@ -62,6 +62,19 @@ async function resolverIssue(request, env, url, authAdmin = null) {
   const volta = new URL(`https://${url.host}/panel`);
   volta.searchParams.set('run', '1');
   try {
+    if (form.get('acao') === 'x') {
+      const postId = form.get('post_id');
+      const action = form.get('x_action');
+      const pub = await actOnXPublication(env, postId, action, { url: form.get('url'), reason: form.get('reason') }, auth.email);
+      const said = {
+        live: 'recorded live on X; its X issues are closed',
+        retry: 'released for retry; the next X round posts it and its publication issue closes then',
+        skip: 'skipped on X; its X issues are closed'
+      }[action];
+      volta.searchParams.set('ok', `Post ${postId}${pub ? ` (publication ${pub.id})` : ''}: ${said}.`);
+      volta.hash = 'issues';
+      return new Response(null, { status: 303, headers: { Location: volta.pathname + volta.search + volta.hash, 'Cache-Control': 'no-store' } });
+    }
     if (form.get('acao') !== 'issue') throw new Error('unknown action');
     const id = form.get('id');
     const status = form.get('status');

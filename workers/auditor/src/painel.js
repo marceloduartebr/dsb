@@ -1,4 +1,5 @@
 import { capasFaltando } from './auditoria.js';
+import { X_FIXABLE } from './fila-api.js';
 import { emBrasilia } from './horario.js';
 import { SITE } from './constantes.js';
 import { toEnglish } from './i18n.js';
@@ -142,7 +143,17 @@ function issuesHtml(r) {
 <label>Outcome <select name="status"><option value="resolved">Resolved</option><option value="ignored">Ignored</option></select></label>
 <label class="nota">Note (required)<textarea name="resolution" required maxlength="1000" rows="2" placeholder="What was done, or why it can be ignored"></textarea></label>
 <button type="submit">Save</button></form></details>`;
-  const items = list.map((i) => `<li data-sev="${esc(i.severity)}" data-stage="${esc(i.stage)}"><span class="${cls[i.severity] || ''}">${esc(i.severity)}</span> <span class="tag">${esc(i.stage)}</span> #${esc(i.id)}${i.post_id ? ` · post ${esc(i.post_id)}` : ''} — ${esc(i.summary)}${i.occurrences > 1 ? ` <span class="muted">×${esc(i.occurrences)}</span>` : ''}${i.suggested_action ? `<br><span class="muted">${esc(i.suggested_action)}</span>` : ''}${resolver(i)}</li>`).join('');
+  // X publication fixes: every fixable X issue carries the form (the filters may hide a post's other issues).
+  const xFix = (i) => {
+    if (i.stage !== 'x' || !i.post_id || !X_FIXABLE.includes(i.kind)) return '';
+    return `<details class="resolver xfix"><summary>Fix on X…</summary><form method="post" action="/painel" class="resolver-form">
+<input type="hidden" name="acao" value="x"><input type="hidden" name="post_id" value="${esc(i.post_id)}">
+<label>Check <a href="https://x.com/DSBriefing" target="_blank" rel="noopener">@DSBriefing</a>, then <select name="x_action"><option value="retry">Not live: retry next round</option><option value="live">It's live (paste the link)</option><option value="skip">Skip on X</option></select></label>
+<label class="nota">Tweet link (for live)<input name="url" type="url" maxlength="300" placeholder="https://x.com/DSBriefing/status/…"></label>
+<label class="nota">Reason (for skip)<input name="reason" maxlength="500"></label>
+<button type="submit">Apply</button></form></details>`;
+  };
+  const items = list.map((i) => `<li data-sev="${esc(i.severity)}" data-stage="${esc(i.stage)}"><span class="${cls[i.severity] || ''}">${esc(i.severity)}</span> <span class="tag">${esc(i.stage)}</span> #${esc(i.id)}${i.post_id ? ` · post ${esc(i.post_id)}` : ''} — ${esc(i.summary)}${i.occurrences > 1 ? ` <span class="muted">×${esc(i.occurrences)}</span>` : ''}${i.suggested_action ? `<br><span class="muted">${esc(i.suggested_action)}</span>` : ''}${xFix(i)}${resolver(i)}</li>`).join('');
   const stages = [...new Set(list.map((i) => i.stage))].sort();
   const opt = (v, label, n) => `<option value="${esc(v)}">${esc(label)}${n == null ? '' : ` (${n})`}</option>`;
   const nStage = (st) => list.filter((i) => i.stage === st).length;
@@ -479,7 +490,7 @@ body{margin:0;min-height:100dvh;padding:0 env(safe-area-inset-right,0px) 0 env(s
 .lista li[hidden]{display:none!important}
 .resolver{margin:4px 0 2px}.resolver>summary{cursor:pointer;color:var(--muted);font-size:12px}
 .resolver-form{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:flex-end;margin:6px 0;font-size:13px;color:var(--muted)}
-.resolver-form select,.resolver-form textarea{display:block;margin-top:4px;padding:4px 8px;border:1px solid var(--border);border-radius:6px;background:var(--bg2);color:var(--fg);font:inherit}
+.resolver-form select,.resolver-form textarea,.resolver-form input{display:block;margin-top:4px;padding:4px 8px;border:1px solid var(--border);border-radius:6px;background:var(--bg2);color:var(--fg);font:inherit}
 .resolver-form .nota{flex:1 1 260px}.resolver-form textarea{width:100%}
 .resolver-form button{padding:6px 14px;border:1px solid var(--border);border-radius:6px;background:var(--bg2);color:var(--fg);font:inherit;cursor:pointer}
 .flash.ok{border-color:var(--ok)}.flash.bad{border-color:var(--bad)}

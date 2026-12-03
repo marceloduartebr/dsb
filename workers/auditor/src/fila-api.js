@@ -28,7 +28,7 @@ async function api(env, method, path) {
 export const startOfBrtDay = (hoje) => `${hoje}T03:00:00.000Z`;
 
 const resumoIssue = (i) => ({
-  id: i.id, severity: i.severity, stage: i.stage, source: i.source, kind: i.kind, post_id: i.post_id,
+  id: i.id, severity: i.severity, stage: i.stage, source: i.source, kind: i.kind, post_id: i.post_id, publication_id: i.publication_id ?? null,
   summary: i.summary, suggested_action: i.suggested_action, occurrences: i.occurrences, last_seen_at: i.last_seen_at
 });
 
@@ -102,4 +102,42 @@ export async function resolveIssue(env, id, status, resolution, email) {
   }
   if (!res.ok || !j || !j.ok) throw new Error((j && (j.message || j.error)) || `dsb-api answered ${res.status}`);
   return j.issue || null;
+}
+
+/** X issues the panel offers one-click fixes for (dsb-api POST /publications/:id/action). */
+export const X_FIXABLE = ['x_uncertain', 'x_failed', 'x_post_failed', 'publication_failed', 'publication_stuck'];
+const X_ACTIONS = ['live', 'retry', 'skip'];
+
+/**
+ * Fixes the X publication of a post from the panel: live (with the tweet URL), retry or skip (with a reason).
+ * dsb-api closes the post's X issues and the x-publish job issues it settles.
+ */
+export async function actOnXPublication(env, postId, action, { url = '', reason = '' } = {}, email) {
+  if (!env.API || String(env.INTERNAL_TOKEN || '').length < 24) throw new Error('dsb-api is not configured in this Worker');
+  if (!/^\d{1,9}$/.test(String(postId))) throw new Error('invalid post id');
+  if (!X_ACTIONS.includes(action)) throw new Error('pick live, retry or skip');
+  const call = async (method, path, body) => {
+    const res = await env.API.fetch(
+      new Request(`https://dsb-api${path}`, {
+        method,
+        headers: { 'x-internal-token': String(env.INTERNAL_TOKEN || ''), 'x-actor': `panel:${email || 'unknown'}`, 'content-type': 'application/json' },
+        body: body ? JSON.stringify(body) : undefined
+      })
+    );
+    let j = null;
+    try {
+      j = await res.json();
+    } catch {
+      /* not JSON */
+    }
+    if (!res.ok || !j || !j.ok) throw new Error((j && (j.message || j.error)) || `dsb-api answered ${res.status}`);
+    return j;
+  };
+  const post = (await call('GET', `/posts/${postId}`)).post || {};
+  const pub = (post.publications || []).find((p) => p.channel === 'x' && p.lang === 'pt');
+  if (!pub) throw new Error(`post ${postId} has no X publication`);
+  const body = { action };
+  if (action === 'live') body.url = String(url || '').trim().slice(0, 300);
+  if (action === 'skip') body.reason = String(reason || '').trim().slice(0, 500);
+  return (await call('POST', `/publications/${pub.id}/action`, body)).publication || null;
 }
