@@ -54,8 +54,31 @@ async function postOfLinks(db, links) {
   return null;
 }
 
-/** Stores one own tweet (an item from toItem). Returns true when it is new. */
-export async function storeOwn(db, it, eventId) {
+/** t.co → its target (one hop, no body); null when it does not redirect. */
+async function expand(tco, fetchFn) {
+  try {
+    const r = await fetchFn(tco, { method: 'HEAD', redirect: 'manual' });
+    const loc = r.headers.get('location');
+    return loc ? new URL(loc, tco).toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Stores one own tweet (an item from toItem). Returns true when it is new. Without an expanded blog link it
+ *  follows up to two t.co links of the text. */
+export async function storeOwn(db, it, eventId, fetchFn = fetch) {
+  let links = it.links;
+  if (!links.some(blogKey)) {
+    const tcos = (it.text.match(/https:\/\/t\.co\/\w+/g) || []).slice(0, 2);
+    const more = [];
+    for (const t of tcos) {
+      const l = await expand(t, fetchFn);
+      if (l) more.push(l);
+    }
+    links = [...links, ...more];
+  }
+  it = { ...it, links };
   const postId = await postOfLinks(db, it.links);
   const r = await db
     .prepare(
@@ -90,12 +113,22 @@ async function resolveIssues(db, { postId, kinds, pubId, by, resolution }) {
   }
 }
 
+/** Tweet ids a publication already points to: digits of external_id and the status id in its url. */
+export function recordedIds(pub) {
+  const ids = [];
+  const ext = /(\d{5,19})\s*$/.exec(String(pub.external_id || ''));
+  if (ext) ids.push(ext[1]);
+  const u = /\/status(?:es)?\/(\d{1,19})/.exec(String(pub.url || ''));
+  if (u && !ids.includes(u[1])) ids.push(u[1]);
+  return ids;
+}
+
 const xPub = (db, postId) =>
   db.prepare(`SELECT * FROM publications WHERE post_id = ?1 AND channel = 'x' AND lang = 'pt'`).bind(postId).first();
 
 /** Matches stored own tweets that have no outcome yet. */
-export async function reconcile(db, now = Date.now()) {
-  const rows = (await db.prepare(`SELECT * FROM x_own WHERE outcome IS NULL AND post_id IS NOT NULL ORDER BY posted_at LIMIT 50`).all()).results || [];
+export async function reconcile(db, now = Date.now(), handle = OWN_HANDLE) {
+  const rows = (await db.prepare(`SELECT * FROM x_own WHERE outcome IS NULL AND post_id IS NOT NULL ORDER BY posted_at LIMIT 20`).all()).results || [];
   const out = { recorded: 0, filled: 0, duplicate: 0, waiting: 0 };
   for (const o of rows) {
     const pub = await xPub(db, o.post_id);
@@ -125,13 +158,14 @@ export async function reconcile(db, now = Date.now()) {
           kinds: ['x_uncertain', 'x_failed', 'x_post_failed'],
           pubId: pub.id,
           by: 'weir',
-          resolution: `The tweet is live (${o.url}), seen by the Weir @${OWN_HANDLE} monitor; recorded published`
+          resolution: `The tweet is live (${o.url}), seen by the Weir @${handle} monitor; recorded published`
         });
       }
     } else if (pub.status === 'pending') {
       out.waiting++;
     } else if (pub.status === 'published') {
-      if (pub.external_id && pub.external_id !== o.x_id) {
+      const known = recordedIds(pub);
+      if (known.length && !known.includes(o.x_id)) {
         outcome = 'duplicate';
         await record(db, {
           fingerprint: `weir:x_duplicate:${o.x_id}`,
@@ -144,8 +178,8 @@ export async function reconcile(db, now = Date.now()) {
           publication_id: pub.id,
           agent: 'weir',
           summary: `Post #${o.post_id} is on X twice: ${pub.url || pub.external_id} (recorded) and ${o.url}`,
-          detail: { recorded: pub.external_id, extra: o.x_id, extra_url: o.url },
-          suggested_action: `Delete the extra tweet ${o.url} on @${OWN_HANDLE} in the MINIPC browser, then mark this issue resolved.`
+          detail: { recorded: known, extra: o.x_id, extra_url: o.url },
+          suggested_action: `Delete the extra tweet ${o.url} on @${handle} in the MINIPC browser, then mark this issue resolved.`
         });
       } else {
         const r = await db
@@ -189,24 +223,27 @@ export async function reconcile(db, now = Date.now()) {
 }
 
 /** Releases UNCERTAIN publications whose tweet never showed up although the monitor ran after the failure. */
-export async function release(db, now = Date.now()) {
-  const pubs = (await db.prepare(`SELECT * FROM publications WHERE channel = 'x' AND status = 'failed' AND last_error LIKE 'UNCERTAIN%'`).all()).results || [];
+export async function release(db, now = Date.now(), handle = OWN_HANDLE) {
+  const pubs = (await db.prepare(`SELECT * FROM publications WHERE channel = 'x' AND status = 'failed' AND last_error LIKE 'UNCERTAIN%' ORDER BY updated_at LIMIT 10`).all()).results || [];
   let released = 0;
   for (const p of pubs) {
     if (minutesAgo(p.updated_at, now) < RELEASE_AFTER_MIN) continue;
-    const after = new Date(Date.parse(p.updated_at) + RELEASE_AFTER_MIN * 60000).toISOString();
-    const near = new Date(Date.parse(p.updated_at) - UNLINKED_WINDOW_MIN * 60000).toISOString();
+    // Proof: an own tweet POSTED after the failure was recorded has reached us, so Weir's search had indexed
+    // the timeline past the moment the uncertain tweet would have gone out (it was clicked before that).
+    const failedAt = p.updated_at;
+    const from = new Date(Date.parse(failedAt) - UNLINKED_WINDOW_MIN * 60000).toISOString();
+    const to = new Date(Date.parse(failedAt) + UNLINKED_WINDOW_MIN * 60000).toISOString();
     const seen = await db
       .prepare(
         `SELECT
            (SELECT COUNT(*) FROM x_own WHERE post_id = ?1) AS matched,
-           (SELECT MIN(received_at) FROM x_own WHERE received_at > ?2) AS proof,
-           (SELECT COUNT(*) FROM x_own WHERE post_id IS NULL AND posted_at >= ?3) AS unlinked`
+           (SELECT MIN(posted_at) FROM x_own WHERE posted_at > ?2) AS proof,
+           (SELECT COUNT(*) FROM x_own WHERE post_id IS NULL AND posted_at >= ?3 AND posted_at <= ?4) AS unlinked`
       )
-      .bind(p.post_id, after, near)
+      .bind(p.post_id, failedAt, from, to)
       .first();
     if (seen.matched || !seen.proof || seen.unlinked) continue;
-    const note = `RELEASED (auto): no @${OWN_HANDLE} tweet links to post #${p.post_id} in the Weir deliveries up to ${seen.proof}; retry allowed. Earlier: `;
+    const note = `RELEASED (auto): no @${handle} tweet links to post #${p.post_id} although Weir delivered its tweet of ${seen.proof}; retry allowed. Earlier: `;
     const r = await db
       .prepare(`UPDATE publications SET last_error = substr(?2 || last_error, 1, 2000) WHERE id = ?1 AND status = 'failed' AND updated_at = ?3`)
       .bind(p.id, note, p.updated_at)
@@ -218,23 +255,41 @@ export async function release(db, now = Date.now()) {
         kinds: ['x_uncertain'],
         pubId: null,
         by: 'weir',
-        resolution: `Not live: the Weir @${OWN_HANDLE} monitor ran after the failure and saw no tweet for this post; released for retry`
+        resolution: `Not live: the Weir @${handle} monitor ran after the failure and saw no tweet for this post; released for retry`
       });
     }
   }
   return { released };
 }
 
-/** Closes x-publish job_failed issues once nothing on X is pending or failed without a release. */
+const PUB_KINDS = `('x_uncertain','x_failed','x_post_failed','publication_failed')`;
+
+/**
+ * Closes the job_failed issue of an x-publish run whose failure was about X publications that are settled now.
+ * The run's X issues are those of stage x seen while it ran (started_at to finished_at + 2 min). It settles only
+ * when it had at least one publication issue, every one of them is closed (a publication_failed issue may stay
+ * open when its publication was released for retry), and no other kind of X issue (signed out, browser) was seen.
+ */
 export async function settleJobs(db) {
   const r = await db
     .prepare(
-      `UPDATE issues SET status = 'resolved', resolved_at = ?1, resolved_by = 'system',
-              resolution = 'Every X publication of the run is settled (published, skipped or released for retry)'
-       WHERE kind = 'job_failed' AND status IN ${OPEN}
-         AND fingerprint IN (SELECT 'job_failed:' || id FROM job_runs WHERE job = 'x-publish')
-         AND NOT EXISTS (SELECT 1 FROM publications WHERE channel = 'x'
-                         AND (status = 'pending' OR (status = 'failed' AND IFNULL(last_error, '') NOT LIKE 'RELEASED%')))`
+      `WITH runs AS (
+         SELECT j.id, j.started_at AS s, strftime('%Y-%m-%dT%H:%M:%fZ', j.finished_at, '+2 minutes') AS f
+         FROM job_runs j JOIN issues ji ON ji.fingerprint = 'job_failed:' || j.id AND ji.status IN ${OPEN}
+         WHERE j.job = 'x-publish' AND j.status = 'error' AND j.finished_at IS NOT NULL),
+       seen AS (
+         SELECT runs.id AS run, i.kind, i.status, i.publication_id
+         FROM runs JOIN issues i ON i.stage = 'x' AND i.last_seen_at >= runs.s AND i.first_seen_at <= runs.f)
+       UPDATE issues SET status = 'resolved', resolved_at = ?1, resolved_by = 'system',
+              resolution = 'The X publications this run failed on are settled (published, skipped or released for retry)'
+       WHERE status IN ${OPEN} AND fingerprint IN (
+         SELECT 'job_failed:' || runs.id FROM runs
+         WHERE EXISTS (SELECT 1 FROM seen WHERE seen.run = runs.id AND seen.kind IN ${PUB_KINDS})
+           AND NOT EXISTS (SELECT 1 FROM seen WHERE seen.run = runs.id AND seen.kind NOT IN ${PUB_KINDS})
+           AND NOT EXISTS (
+             SELECT 1 FROM seen LEFT JOIN publications p ON p.id = seen.publication_id
+             WHERE seen.run = runs.id AND seen.status IN ${OPEN}
+               AND NOT (seen.kind = 'publication_failed' AND p.status = 'failed' AND p.last_error LIKE 'RELEASED%')))`
     )
     .bind(nowIso())
     .run();
@@ -242,9 +297,9 @@ export async function settleJobs(db) {
 }
 
 /** reconcile + release + settle; never throws (runs after deliveries and sweeps). */
-export async function followUp(db, now = Date.now()) {
+export async function followUp(db, now = Date.now(), handle = OWN_HANDLE) {
   const out = {};
-  for (const [k, f] of [['reconcile', () => reconcile(db, now)], ['release', () => release(db, now)], ['settle', () => settleJobs(db)]]) {
+  for (const [k, f] of [['reconcile', () => reconcile(db, now, handle)], ['release', () => release(db, now, handle)], ['settle', () => settleJobs(db)]]) {
     try {
       out[k] = await f();
     } catch (e) {
@@ -271,6 +326,9 @@ export async function actOnX(db, id, body, session, env) {
   if (!['failed', 'pending'].includes(pub.status)) throw new ApiError(409, 'publication_settled', `Publication is ${pub.status}`);
   const action = body && body.action;
   const who = session.actor;
+  if (pub.status === 'pending' && action !== 'live' && minutesAgo(pub.updated_at, Date.now()) < PENDING_GRACE_MIN) {
+    throw new ApiError(409, 'publication_in_progress', `An X run claimed this publication less than ${PENDING_GRACE_MIN} min ago; wait for its result`);
+  }
   let sql;
   let binds;
   let resolution;

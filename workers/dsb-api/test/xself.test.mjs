@@ -9,6 +9,10 @@ const SECRET = 'whsec_test_000000000000000000000000';
 const T = { INTERNAL_TOKEN: 'internal-000000000000000000000000', TOKEN_CLAUDE: 'claude-0000000000000000000000000000', TOKEN_CLAUDE_X: 'claudex-000000000000000000000000000' };
 const COVER = 'https://covers.duarte.top/covers/20261202-test.jpg';
 
+// No network in tests: t.co answers a redirect only for the links listed here.
+const TCO = {};
+globalThis.fetch = async (url) => new Response(null, TCO[String(url)] ? { status: 301, headers: { location: TCO[String(url)] } } : { status: 404 });
+
 function setup() {
   const env = { DB: createD1(), ...T, WEIR_WEBHOOK_SECRET: SECRET };
   const call = async (method, path, body, { token = T.TOKEN_CLAUDE, internal = false } = {}) => {
@@ -197,4 +201,55 @@ test('Admin actions: live, retry and skip; agents cannot use them', async () => 
   assert.equal(skip.body.publication.status, 'skipped');
   assert.equal((await call('POST', `/publications/${c.pub.id}/action`, { action: 'retry' }, { internal: true })).body.error, 'publication_settled');
   assert.equal((await one(`SELECT COUNT(*) AS n FROM issues WHERE fingerprint = ?1 AND status = 'open'`, `publication_failed:${c.pub.id}`)).n, 0);
+});
+
+test('replies and retweets from @DSBriefing are ignored; a t.co-only tweet is expanded to its blog link', async () => {
+  const ctx = setup();
+  const { hook, one } = ctx;
+  const a = await blogPost(ctx, '2026-12-02-t', UNCERTAIN);
+  const reply = { ...tweet(idAt(Date.now() - 120000), ['https://dsb.duarte.top/briefings/2026-12-02-t']), inReplyToId: '1' };
+  const rt = { ...tweet(idAt(Date.now() - 110000), []), retweetedPost: { entities: { urls: ['https://dsb.duarte.top/briefings/2026-12-02-t'] } } };
+  const r1 = await hook([reply, rt]);
+  assert.equal(r1.body.own, 0);
+  assert.equal((await one('SELECT status FROM publications WHERE id = ?1', a.pub.id)).status, 'failed');
+  const id = idAt(Date.now() - 100000);
+  TCO[`https://t.co/abc${id.slice(-3)}`] = 'https://dsb.duarte.top/briefings/2026-12-02-t';
+  const shape = { externalId: id, body: `Resumo.\n\nBriefing completo: https://t.co/abc${id.slice(-3)}`, authorHandle: 'DSBriefing', url: `https://x.com/DSBriefing/status/${id}` };
+  await hook([shape]);
+  assert.equal((await one('SELECT status, external_id FROM publications WHERE id = ?1', a.pub.id)).external_id, id);
+});
+
+test('a published row with only a url: a different tweet is a duplicate, not a fill', async () => {
+  const ctx = setup();
+  const { hook, one } = ctx;
+  const a = await blogPost(ctx, '2026-12-02-u', { status: 'published', url: 'https://x.com/DSBriefing/status/2128460318921863266' });
+  await hook([tweet(idAt(Date.now() - 60000), ['https://dsb.duarte.top/briefings/2026-12-02-u'])]);
+  assert.equal((await one(`SELECT COUNT(*) AS n FROM issues WHERE kind = 'x_duplicate'`)).n, 1);
+  assert.equal((await one('SELECT external_id FROM publications WHERE id = ?1', a.pub.id)).external_id, null);
+});
+
+test('job_failed settles only for runs that failed on X publications', async () => {
+  const ctx = setup();
+  const { call, hook, one } = ctx;
+  const X = { token: T.TOKEN_CLAUDE_X };
+  // Run 1: signed out, no publication touched → stays open.
+  const j1 = (await call('POST', '/jobs', { job: 'x-publish' }, X)).body.job;
+  await call('POST', '/issues', { fingerprint: 'x:signed-out', kind: 'x_signed_out', severity: 'critical', stage: 'x', summary: 'signed out' }, X);
+  await call('PATCH', `/jobs/${j1.id}`, { status: 'error', notes: 'not signed in' }, X);
+  // Run 2: one UNCERTAIN publication, later found live.
+  const j2 = (await call('POST', '/jobs', { job: 'x-publish' }, X)).body.job;
+  const a = await blogPost(ctx, '2026-12-02-j', UNCERTAIN);
+  await call('POST', '/issues', { fingerprint: `x:uncertain:post:${a.id}`, kind: 'x_uncertain', severity: 'critical', stage: 'x', summary: 'maybe', post_id: a.id }, X);
+  await call('PATCH', `/jobs/${j2.id}`, { status: 'error', notes: 'UNCERTAIN' }, X);
+  // Run 1's issue window overlaps run 2's issues only if they ran together; here run 1 closed first.
+  await hook([tweet(idAt(Date.now() - 30000), ['https://dsb.duarte.top/briefings/2026-12-02-j'])]);
+  assert.equal((await one(`SELECT status FROM issues WHERE fingerprint = ?1`, `job_failed:${j2.id}`)).status, 'resolved');
+  assert.equal((await one(`SELECT status FROM issues WHERE fingerprint = ?1`, `job_failed:${j1.id}`)).status, 'open');
+});
+
+test('Admin retry is refused on a publication a run claimed minutes ago', async () => {
+  const ctx = setup();
+  const a = await blogPost(ctx, '2026-12-02-q', 'pending');
+  const r = await ctx.call('POST', `/publications/${a.pub.id}/action`, { action: 'retry' }, { internal: true });
+  assert.equal(r.body.error, 'publication_in_progress');
 });

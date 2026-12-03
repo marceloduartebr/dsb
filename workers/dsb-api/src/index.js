@@ -12,7 +12,7 @@ import { getPlan, savePlan, planRound, planUpcoming, staleList, readPlan, publis
 import { listSchedule, saveSlot, runNow, claimRun, tick, linkJob, closeFireOfJob } from './schedule.js';
 import { flush, goingStalePush, getPushSettings, savePushSettings } from './push.js';
 import { weirWebhook, listInbox } from './xinbox.js';
-import { actOnX, followUp } from './xself.js';
+import { actOnX, followUp, ownHandle } from './xself.js';
 
 /**
  * Routes (all require authentication except /health; see auth.js):
@@ -206,7 +206,7 @@ async function dispatch({ route, db, url, body, id, session, env, parts }) {
       return { body: { marked: await markNotified(db, body.ids) } };
     case 'POST /sweep': {
       const s = await sweep(db);
-      return { body: { sweep: s, x_self: await followUp(db) } };
+      return { body: { sweep: s, x_self: await followUp(db, Date.now(), ownHandle(env)) } };
     }
     case 'POST /publications/:id/action':
       return { body: await actOnX(db, id, body || {}, session, env) };
@@ -235,7 +235,7 @@ async function dispatch({ route, db, url, body, id, session, env, parts }) {
       const job = await finishJob(db, id, body);
       await closeFireOfJob(db, job, env);
       const s = await sweep(db).catch((e) => ({ error: String(e.message || e).slice(0, 200) }));
-      const x = /^x-/.test(job.job) ? await followUp(db) : undefined;
+      const x = /^x-/.test(job.job) ? await followUp(db, Date.now(), ownHandle(env)) : undefined;
       return { body: { job, sweep: s, ...(x ? { x_self: x } : {}) } };
     }
     default:
