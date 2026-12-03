@@ -4,7 +4,7 @@ export function calcularProblemas(r) {
   const p = [];
   if (r.blog && r.blog.ok === false && r.blog.erro) p.push(`Blog: catálogo indisponível (${r.blog.status})`);
   for (const i of (r.blog && r.blog.itens) || []) {
-    const pg = i.paginas;
+    const pg = i.paginas || {};
     if (pg.pt !== 200 || pg.es !== 200 || pg.en !== 200) p.push(`Blog: ${i.slug} PT ${pg.pt} / ES ${pg.es} / EN ${pg.en}`);
     if (!i.capa.ok) p.push(`Blog: ${i.slug} capa ${i.capa.motivo || 'falhou'}`);
   }
@@ -16,9 +16,9 @@ export function calcularProblemas(r) {
   const n = r.notion || {};
   if (n.ativo && !n.ok) p.push(`Notion: ${n.erro}`);
   if (n.ativo && n.ok) {
-    for (const c of n.semCapa) if ((c.severidade || 'problema') === 'problema') p.push(`Fila: sem capa — ${c.topic.slice(0, 60)}`);
-    for (const u of n.publicadosSemUrn) p.push(`LinkedIn: Publicado sem URN — ${u.topic.slice(0, 60)}`);
-    if (r.slot === '07:50' && n.novosHoje.total === 0) p.push('Curadoria: nenhum item adicionado hoje até 07:50');
+    for (const c of n.semCapa || []) if ((c.severidade || 'problema') === 'problema') p.push(`Fila: sem capa — ${c.topic.slice(0, 60)}`);
+    for (const u of n.publicadosSemUrn || []) p.push(`LinkedIn: Publicado sem URN — ${u.topic.slice(0, 60)}`);
+    if (r.slot === '07:50' && n.novosHoje && n.novosHoje.total === 0) p.push('Curadoria: nenhum item adicionado hoje até 07:50');
     // STG (dsb-api): open issues with severity error/critical are problems.
     for (const i of n.issues || []) if (i.severity === 'error' || i.severity === 'critical') p.push(`Issue #${i.id} (${i.stage}): ${String(i.summary).slice(0, 80)}`);
   }
