@@ -66,8 +66,12 @@ async function resolverIssue(request, env, url, authAdmin = null) {
       const postId = form.get('post_id');
       const action = form.get('x_action');
       const pub = await actOnXPublication(env, postId, action, { url: form.get('url'), reason: form.get('reason') }, auth.email);
-      const said = { live: 'recorded live on X', retry: 'released for retry in the next X round', skip: 'skipped on X' }[action];
-      volta.searchParams.set('ok', `Post ${postId}: ${said}${pub ? ` (publication ${pub.id} is ${pub.status})` : ''}. Its X issues are closed.`);
+      const said = {
+        live: 'recorded live on X; its X issues are closed',
+        retry: 'released for retry; the next X round posts it and its publication issue closes then',
+        skip: 'skipped on X; its X issues are closed'
+      }[action];
+      volta.searchParams.set('ok', `Post ${postId}${pub ? ` (publication ${pub.id})` : ''}: ${said}.`);
       volta.hash = 'issues';
       return new Response(null, { status: 303, headers: { Location: volta.pathname + volta.search + volta.hash, 'Cache-Control': 'no-store' } });
     }

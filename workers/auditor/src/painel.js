@@ -143,12 +143,10 @@ function issuesHtml(r) {
 <label>Outcome <select name="status"><option value="resolved">Resolved</option><option value="ignored">Ignored</option></select></label>
 <label class="nota">Note (required)<textarea name="resolution" required maxlength="1000" rows="2" placeholder="What was done, or why it can be ignored"></textarea></label>
 <button type="submit">Save</button></form></details>`;
-  // X publication fixes: one action per post (the first X issue of that post carries the form).
-  const xDone = new Set();
+  // X publication fixes: every fixable X issue carries the form (the filters may hide a post's other issues).
   const xFix = (i) => {
-    if (i.stage !== 'x' || !i.post_id || !X_FIXABLE.includes(i.kind) || xDone.has(i.post_id)) return '';
-    xDone.add(i.post_id);
-    return `<details class="resolver xfix" open><summary>Fix on X…</summary><form method="post" action="/painel" class="resolver-form">
+    if (i.stage !== 'x' || !i.post_id || !X_FIXABLE.includes(i.kind)) return '';
+    return `<details class="resolver xfix"><summary>Fix on X…</summary><form method="post" action="/painel" class="resolver-form">
 <input type="hidden" name="acao" value="x"><input type="hidden" name="post_id" value="${esc(i.post_id)}">
 <label>Check <a href="https://x.com/DSBriefing" target="_blank" rel="noopener">@DSBriefing</a>, then <select name="x_action"><option value="retry">Not live: retry next round</option><option value="live">It's live (paste the link)</option><option value="skip">Skip on X</option></select></label>
 <label class="nota">Tweet link (for live)<input name="url" type="url" maxlength="300" placeholder="https://x.com/DSBriefing/status/…"></label>

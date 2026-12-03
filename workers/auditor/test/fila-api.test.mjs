@@ -212,7 +212,8 @@ test('Panel: an X issue gets one "Fix on X" form per post; the action goes to th
     { id: 117, severity: 'warning', stage: 'linkedin', kind: 'channel_overdue', post_id: 232, summary: 'no LinkedIn' }
   ];
   const html = renderPainel({ em: new Date().toISOString(), ok: true, problemas: [], alertas: [], flags: {}, notion: { ativo: true, ok: true, fonte: 'api', issues } }, { ambiente: 'prod' });
-  assert.equal((html.match(/name="acao" value="x"/g) || []).length, 1);
+  assert.equal((html.match(/name="acao" value="x"/g) || []).length, 2, 'both X issues of the post carry the form');
+  assert.match(html, /<details class="resolver xfix"><summary>Fix on X…<\/summary><form method="post" action="\/panel"/, 'posts where the Resolve form posts');
   assert.match(html, /name="post_id" value="232"/);
 
   const seen = [];
