@@ -201,3 +201,37 @@ test('URLs are English everywhere: /panel and ?tab=views&window=; old /painel li
   assert.equal(r.headers.get('Location'), '/panel?tab=views');
   assert.equal((await tratar(new Request('https://dsb-auditor.duarte.top/panel?tab=views'), {})).status, 404); // no auth configured → 404
 });
+
+// --- Panel: one-click fixes on X issues (dsb-api POST /publications/:id/action) ---
+import { actOnXPublication } from '../src/fila-api.js';
+
+test('Panel: an X issue gets one "Fix on X" form per post; the action goes to the post\'s X publication', async () => {
+  const issues = [
+    { id: 111, severity: 'critical', stage: 'x', kind: 'x_uncertain', post_id: 232, summary: 'may be live' },
+    { id: 113, severity: 'error', stage: 'x', kind: 'publication_failed', post_id: 232, publication_id: 1131, summary: 'Failed on x/pt' },
+    { id: 117, severity: 'warning', stage: 'linkedin', kind: 'channel_overdue', post_id: 232, summary: 'no LinkedIn' }
+  ];
+  const html = renderPainel({ em: new Date().toISOString(), ok: true, problemas: [], alertas: [], flags: {}, notion: { ativo: true, ok: true, fonte: 'api', issues } }, { ambiente: 'prod' });
+  assert.equal((html.match(/name="acao" value="x"/g) || []).length, 1);
+  assert.match(html, /name="post_id" value="232"/);
+
+  const seen = [];
+  const env = {
+    INTERNAL_TOKEN: T,
+    API: {
+      fetch: async (r) => {
+        const body = r.method === 'POST' ? await r.json() : null;
+        seen.push([r.method, new URL(r.url).pathname, body, r.headers.get('x-actor')]);
+        if (r.method === 'GET') return Response.json({ ok: true, post: { id: 232, publications: [{ id: 900, channel: 'blog', lang: 'pt' }, { id: 1131, channel: 'x', lang: 'pt' }] } });
+        return Response.json({ ok: true, publication: { id: 1131, status: 'failed' } });
+      }
+    }
+  };
+  const pub = await actOnXPublication(env, '232', 'retry', {}, 'marcelo@example.com');
+  assert.equal(pub.id, 1131);
+  assert.deepEqual(seen[1], ['POST', '/publications/1131/action', { action: 'retry' }, 'panel:marcelo@example.com']);
+  await actOnXPublication(env, '232', 'live', { url: ' https://x.com/DSBriefing/status/1 ' }, 'm');
+  assert.deepEqual(seen[3][2], { action: 'live', url: 'https://x.com/DSBriefing/status/1' });
+  await assert.rejects(actOnXPublication(env, '232', 'delete', {}, 'm'), /pick live, retry or skip/);
+  await assert.rejects(actOnXPublication(env, 'x', 'retry', {}, 'm'), /invalid post id/);
+});
