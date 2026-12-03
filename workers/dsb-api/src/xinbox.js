@@ -2,6 +2,7 @@ import { ApiError, json, nowIso } from './http.js';
 import { checkDedup } from './posts.js';
 import { listCompetitors } from './competitors.js';
 import { record } from './issues.js';
+import { ownHandle, storeOwn, followUp } from './xself.js';
 
 /**
  * Weir monitor webhook → x_inbox (migration 0014).
@@ -42,6 +43,20 @@ export function snowflakeTime(id) {
 
 const X_HOST = /^(?:www\.|mobile\.)?(?:x|twitter)\.com$|^t\.co$|^pic\.x\.com$/i;
 
+/** Links of the post itself (its own entities and text), not of a retweeted or quoted post. */
+function ownLinks(r, text) {
+  const out = [];
+  for (const l of [...((r.entities && Array.isArray(r.entities.urls) && r.entities.urls) || []), ...(text.match(/https?:\/\/[^\s"<>]+/g) || [])]) {
+    try {
+      const u = new URL(String(l));
+      if (!X_HOST.test(u.hostname) && !out.includes(u.toString())) out.push(u.toString());
+    } catch {
+      /* not a URL */
+    }
+  }
+  return out.slice(0, 5);
+}
+
 /** One result in either Weir shape: the X post record (search_x) or the monitor result (externalId, body). */
 export function toItem(r) {
   if (!r || typeof r !== 'object') return null;
@@ -68,7 +83,9 @@ export function toItem(r) {
   }
   const created = r.createdAt && Number.isFinite(Date.parse(r.createdAt)) ? new Date(r.createdAt).toISOString() : null;
   const tco = (text.match(/https:\/\/t\.co\/\w+/g) || []).length > 0;
-  return { xId, text, author, url, links: links.slice(0, 5), tco, postedAt: created || snowflakeTime(xId) };
+  // A reply, retweet or quote is not an original post (own tweets: only originals confirm a publication).
+  const original = !r.inReplyToId && !r.inReplyToStatusId && !r.retweetedPost && !r.quotedPost && !/^RT @/.test(text);
+  return { xId, text, author, url, links: links.slice(0, 5), tco, original, ownLinks: ownLinks(r, text), postedAt: created || snowflakeTime(xId) };
 }
 
 async function verify(request, env, raw) {
@@ -138,9 +155,22 @@ export async function weirWebhook(request, env, ctx) {
 
   const comp = await listCompetitors(db, new URLSearchParams()).catch(() => ({ competitors: [] }));
   let inserted = 0;
+  let own = 0;
+  const handle = ownHandle(env).toLowerCase();
   for (const r of results) {
     const it = toItem(r);
     if (!it) continue;
+    // @DSBriefing's own tweets confirm X publications (src/xself.js); they are not radar candidates.
+    if (String(it.author || '').toLowerCase() === handle) {
+      if (it.original) {
+        try {
+          if (await storeOwn(db, { ...it, links: it.ownLinks }, v.eventId)) own++;
+        } catch (e) {
+          console.log(JSON.stringify({ event: 'x_own_store_failed', x_id: it.xId, msg: String((e && e.message) || e).slice(0, 200) }));
+        }
+      }
+      continue;
+    }
     const names = matchCompetitors(comp.competitors || [], it.text);
     let dedupPost = null;
     for (const l of it.links) {
@@ -162,7 +192,12 @@ export async function weirWebhook(request, env, ctx) {
   }
   await db.prepare(`UPDATE weir_events SET inserted = ?2 WHERE event_id = ?1`).bind(v.eventId.slice(0, 120), inserted).run();
   await db.prepare(`DELETE FROM x_inbox WHERE julianday('now') - julianday(received_at) > ?1`).bind(KEEP_DAYS).run();
-  return json({ ok: true, type, received: results.length, inserted });
+  let self = null;
+  if (own) {
+    self = await followUp(db, Date.now(), ownHandle(env)); // never throws
+    await db.prepare(`DELETE FROM x_own WHERE julianday('now') - julianday(received_at) > ?1`).bind(KEEP_DAYS).run().catch(() => null);
+  }
+  return json({ ok: true, type, received: results.length, inserted, own, ...(self ? { self } : {}) });
 }
 
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

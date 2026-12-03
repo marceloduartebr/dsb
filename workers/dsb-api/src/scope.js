@@ -28,7 +28,7 @@ export async function checkScope(session, { route, body, id, db }) {
     if (!/^x-/.test(String((body && body.job) || ''))) deny('open a job that is not an X job');
     return;
   }
-  if (route === 'PATCH /jobs/:id') {
+  if (route === 'PATCH /jobs/:id' || route === 'POST /jobs/:id/finish') {
     const j = await db.prepare('SELECT job FROM job_runs WHERE id = ?1').bind(id).first();
     if (!j || !/^x-/.test(j.job)) deny('close a job that is not an X job');
     return;
