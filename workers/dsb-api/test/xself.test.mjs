@@ -253,3 +253,13 @@ test('Admin retry is refused on a publication a run claimed minutes ago', async 
   const r = await ctx.call('POST', `/publications/${a.pub.id}/action`, { action: 'retry' }, { internal: true });
   assert.equal(r.body.error, 'publication_in_progress');
 });
+
+test('a blog URL stored with a trailing slash or capitals still matches the tweet link', async () => {
+  const ctx = setup();
+  const { hook, sql, one } = ctx;
+  const a = await blogPost(ctx, '2026-12-03-estapar-vazamento-cartoes-vaga-inteligente', UNCERTAIN);
+  await sql(`UPDATE publications SET url = url || '/' WHERE post_id = ?1 AND channel = 'blog'`, a.id);
+  await sql(`UPDATE publications SET url = replace(url, 'estapar', 'Estapar') WHERE post_id = ?1 AND channel = 'blog'`, a.id);
+  await hook([tweet(idAt(Date.now() - 60000), ['https://dsb.duarte.top/briefings/2026-12-03-estapar-vazamento-cartoes-vaga-inteligente'])]);
+  assert.equal((await one('SELECT status FROM publications WHERE id = ?1', a.pub.id)).status, 'published');
+});

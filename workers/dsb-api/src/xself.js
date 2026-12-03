@@ -46,7 +46,8 @@ async function postOfLinks(db, links) {
       .prepare(
         // No LIKE: D1 caps LIKE patterns at 50 bytes and blog ids are longer (LIKE or GLOB pattern too complex).
         `SELECT post_id FROM publications WHERE channel = 'blog' AND lang = 'pt'
-           AND substr(rtrim(url, '/'), -length(?1)) = ?1 LIMIT 1`
+           AND lower(substr(rtrim(url, '/'), -length(?1))) = ?1
+         ORDER BY (status = 'published') DESC, updated_at DESC LIMIT 1`
       )
       .bind(`/briefings/${key}`)
       .first();
