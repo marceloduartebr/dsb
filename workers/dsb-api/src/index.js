@@ -12,6 +12,7 @@ import { getPlan, savePlan, planRound, planUpcoming, staleList, readPlan, publis
 import { listSchedule, saveSlot, runNow, claimRun, tick, linkJob, closeFireOfJob } from './schedule.js';
 import { flush, goingStalePush, getPushSettings, savePushSettings } from './push.js';
 import { weirWebhook, listInbox } from './xinbox.js';
+import { actOnX, followUp } from './xself.js';
 
 /**
  * Routes (all require authentication except /health; see auth.js):
@@ -29,6 +30,8 @@ import { weirWebhook, listInbox } from './xinbox.js';
  *  POST  /publications                     claim {post_id, channel, lang}
  *  POST  /publications/:id/result          {status: published|failed|skipped, url, error, external_id, body, published_at}
  *                                          on a removal_pending row: {status: removed|removal_failed, error}
+ *  POST  /publications/:id/action          DSB Admin only, X failed/pending: {action: live, url} | {action: retry} |
+ *                                          {action: skip, reason}; closes the post's X issues (src/xself.js)
  *  GET   /metrics?weeks=8                 read-only weekly throughput for the admin Metrics tab
  *  GET   /plan                             publishing plan (caps per type and round, burst, stale days) + change log
  *  PATCH /plan                             {plan, note} DSB Admin only (internal token)
@@ -45,9 +48,10 @@ import { weirWebhook, listInbox } from './xinbox.js';
  *  POST  /issues                           agent report {fingerprint, kind, severity, stage, summary, …}
  *  PATCH /issues/:id                       {status, resolution}
  *  POST  /issues/notified                  {ids}
- *  POST  /sweep                            runs the health checks
+ *  POST  /sweep                            runs the health checks, then the X self-check follow-up (src/xself.js)
  *  POST  /jobs                             {job} → id
  *  PATCH /jobs/:id                         {status: ok|error|skipped, notes, items_read, items_written} (+ sweep)
+ *  POST  /jobs/:id/finish                  same as PATCH /jobs/:id
  *  GET   /push/settings                    push settings: per job all|success|failed|off, other events on|off
  *  PATCH /push/settings                    {settings: {key: value}} DSB Admin only
  *  GET   /schedule                         slots, last fires, change log, mode (log | live)
@@ -56,7 +60,8 @@ import { weirWebhook, listInbox } from './xinbox.js';
  *  POST  /schedule/claim                   {job, run_key?} the run's first call → {slot, round, run_key}; 409 = stop
  *  POST  /schedule/tick                    one timer pass (STG has no cron; DSB Admin and Claude only)
  *  POST  /jobs also takes run_key: the job run is linked to its fire and closes it.
- *  POST  /webhooks/weir                    Weir monitor webhook (HMAC with WEIR_WEBHOOK_SECRET, no Bearer) → x_inbox
+ *  POST  /webhooks/weir                    Weir monitor webhook (HMAC with WEIR_WEBHOOK_SECRET, no Bearer) → x_inbox;
+ *                                          @DSBriefing's own tweets → x_own and the X self-check (src/xself.js)
  *  GET   /x/inbox?since=&until=&limit=&all=1  X radar inbox by post time; default = candidates only (src/xinbox.js)
  *
  * Every rejected write becomes an issue (source = api) and the response carries its id in "issue".
@@ -199,8 +204,12 @@ async function dispatch({ route, db, url, body, id, session, env, parts }) {
       return { body: { issue: await update(db, id, body, session) } };
     case 'POST /issues/notified':
       return { body: { marked: await markNotified(db, body.ids) } };
-    case 'POST /sweep':
-      return { body: { sweep: await sweep(db) } };
+    case 'POST /sweep': {
+      const s = await sweep(db);
+      return { body: { sweep: s, x_self: await followUp(db) } };
+    }
+    case 'POST /publications/:id/action':
+      return { body: await actOnX(db, id, body || {}, session, env) };
     case 'POST /jobs': {
       const job = await startJob(db, body, session);
       await linkJob(db, body && body.run_key, job.id, job.job);
@@ -220,11 +229,14 @@ async function dispatch({ route, db, url, body, id, session, env, parts }) {
       if (session.via !== 'internal' && session.agent !== 'claude') throw new ApiError(403, 'forbidden', 'Only DSB Admin or Claude runs the timer by hand');
       return { body: await timerPass(env) };
     }
-    case 'PATCH /jobs/:id': {
+    case 'PATCH /jobs/:id':
+    case 'POST /jobs/:id/finish': {
+      // POST /jobs/:id/finish is an alias agents reach for; same body and rules as PATCH /jobs/:id.
       const job = await finishJob(db, id, body);
       await closeFireOfJob(db, job, env);
       const s = await sweep(db).catch((e) => ({ error: String(e.message || e).slice(0, 200) }));
-      return { body: { job, sweep: s } };
+      const x = /^x-/.test(job.job) ? await followUp(db) : undefined;
+      return { body: { job, sweep: s, ...(x ? { x_self: x } : {}) } };
     }
     default:
       throw new ApiError(404, 'not_found', `Unknown route: ${route}`);

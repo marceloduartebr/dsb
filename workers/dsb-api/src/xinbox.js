@@ -2,6 +2,7 @@ import { ApiError, json, nowIso } from './http.js';
 import { checkDedup } from './posts.js';
 import { listCompetitors } from './competitors.js';
 import { record } from './issues.js';
+import { ownHandle, storeOwn, followUp } from './xself.js';
 
 /**
  * Weir monitor webhook → x_inbox (migration 0014).
@@ -138,9 +139,16 @@ export async function weirWebhook(request, env, ctx) {
 
   const comp = await listCompetitors(db, new URLSearchParams()).catch(() => ({ competitors: [] }));
   let inserted = 0;
+  let own = 0;
+  const handle = ownHandle(env).toLowerCase();
   for (const r of results) {
     const it = toItem(r);
     if (!it) continue;
+    // @DSBriefing's own tweets confirm X publications (src/xself.js); they are not radar candidates.
+    if (String(it.author || '').toLowerCase() === handle) {
+      if (await storeOwn(db, it, v.eventId)) own++;
+      continue;
+    }
     const names = matchCompetitors(comp.competitors || [], it.text);
     let dedupPost = null;
     for (const l of it.links) {
@@ -162,7 +170,12 @@ export async function weirWebhook(request, env, ctx) {
   }
   await db.prepare(`UPDATE weir_events SET inserted = ?2 WHERE event_id = ?1`).bind(v.eventId.slice(0, 120), inserted).run();
   await db.prepare(`DELETE FROM x_inbox WHERE julianday('now') - julianday(received_at) > ?1`).bind(KEEP_DAYS).run();
-  return json({ ok: true, type, received: results.length, inserted });
+  let self = null;
+  if (own) {
+    self = await followUp(db);
+    await db.prepare(`DELETE FROM x_own WHERE julianday('now') - julianday(received_at) > ?1`).bind(KEEP_DAYS).run();
+  }
+  return json({ ok: true, type, received: results.length, inserted, own, ...(self ? { self } : {}) });
 }
 
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
