@@ -46,6 +46,18 @@ export async function rodarAuditoria(env, { agora = new Date(), slot = 'manual',
   return r;
 }
 
+/**
+ * The stored run with the open issues read now: the problem and alert lists, and the overall state, are worked
+ * out again from them, so an issue resolved after the last run leaves the "N problems" count at once too.
+ */
+export function comIssuesAgora(r, issues) {
+  const out = { ...r, notion: { ...r.notion, issues } };
+  out.problemas = calcularProblemas(out);
+  out.alertas = calcularAlertas(out);
+  out.ok = out.problemas.length === 0;
+  return out;
+}
+
 /** Lista para a rotina de capas: itens da fila (Notion) e briefings de hoje sem capa válida. */
 export function capasFaltando(r) {
   if (!r) return { ok: false, erro: 'sem_execucao', itens: [] };

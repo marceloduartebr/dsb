@@ -1,5 +1,5 @@
 import { autorizar, autorizarPainel } from './auth.js';
-import { capasFaltando, rodarAuditoria } from './auditoria.js';
+import { capasFaltando, comIssuesAgora, rodarAuditoria } from './auditoria.js';
 import { lerHistorico, lerUltimo, lerUltimoAlerta } from './armazenamento.js';
 import { slotDoTick } from './horario.js';
 import { renderPainel, renderLeituras } from './painel.js';
@@ -168,11 +168,12 @@ export async function tratar(request, env, ctx, deps = {}) {
       ultimo = await rodarAuditoria(env, { slot: 'view', ...deps });
       await dispararFilaPush(env); // STG stand-in for the cron tick: the queue's new-post alerts (needs the FILA binding)
     }
-    // The checks run on their schedule, but the issue list is read live, so a resolved issue leaves at once.
+    // The checks run on their schedule, but the issue list is read live, so a resolved issue leaves at once
+    // (from the Issues card and from the Problems / Alerts counts).
     if (usesApi(env) && ultimo && ultimo.notion && ultimo.notion.fonte === 'api' && ultimo.notion.ok) {
       try {
         const agora = await issuesAgora(env);
-        if (agora) ultimo = { ...ultimo, notion: { ...ultimo.notion, issues: agora } };
+        if (agora) ultimo = comIssuesAgora(ultimo, agora);
       } catch {
         /* keep the stored list */
       }

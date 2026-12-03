@@ -489,3 +489,20 @@ test('X-16 with ADMIN_URL: /panel, /painel and dsba redirect to DSB Admin; /embe
   assert.equal((await tratar(new Request('https://dsb-auditor.duarte.top/health'), env)).status, 200);
   assert.equal((await tratar(new Request('https://dsb-auditor.duarte.top/embed/panel'), env)).status, 401);
 });
+
+test('comIssuesAgora: problems, alerts and ok follow the live issues, not the stored run', async () => {
+  const { comIssuesAgora } = await import('../src/auditoria.js');
+  const stored = {
+    slot: '09:50', blog: { itens: [] }, push: { ok: true }, quadrado: { positivas: [] },
+    notion: { ativo: true, ok: true, fonte: 'api', semCapa: [], publicadosSemUrn: [], novosHoje: { total: 1 },
+      issues: [111, 112, 113, 118].map((id) => ({ id, severity: 'error', stage: 'x', summary: `issue ${id}` })) },
+  };
+  stored.problemas = ['a', 'b', 'c', 'd'];
+  const live = [{ id: 113, severity: 'error', stage: 'x', summary: 'issue 113' }, { id: 116, severity: 'warning', stage: 'linkedin', summary: 'w' }];
+  const r = comIssuesAgora(stored, live);
+  assert.deepEqual(r.problemas, ['Issue #113 (x): issue 113']);
+  assert.deepEqual(r.alertas, ['1 open warning issue(s) in dsb-api']);
+  assert.equal(r.ok, false);
+  assert.equal(stored.problemas.length, 4); // the stored run is not changed
+  assert.equal(comIssuesAgora(stored, []).ok, true);
+});
