@@ -44,10 +44,12 @@ async function postOfLinks(db, links) {
     if (!key) continue;
     const r = await db
       .prepare(
+        // No LIKE: D1 caps LIKE patterns at 50 bytes and blog ids are longer (LIKE or GLOB pattern too complex).
         `SELECT post_id FROM publications WHERE channel = 'blog' AND lang = 'pt'
-           AND (url LIKE '%/briefings/' || ?1 OR url LIKE '%/briefings/' || ?1 || '/') LIMIT 1`
+           AND lower(substr(rtrim(url, '/'), -length(?1))) = ?1
+         ORDER BY (status = 'published') DESC, updated_at DESC LIMIT 1`
       )
-      .bind(key)
+      .bind(`/briefings/${key}`)
       .first();
     if (r) return r.post_id;
   }

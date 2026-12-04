@@ -83,7 +83,7 @@ test('blogKey reads the blog file id from PT, ES and EN links only', () => {
 test('an UNCERTAIN publication whose tweet shows up is recorded published and its issues close', async () => {
   const ctx = setup();
   const { call, hook, sql, one } = ctx;
-  const { id, pub } = await blogPost(ctx, '2026-12-02-cisa-agentic', UNCERTAIN);
+  const { id, pub } = await blogPost(ctx, '2026-12-02-cisa-agentic-offensive-frameworks-federal-agencies', UNCERTAIN);
   await call('POST', '/issues', { fingerprint: `x:uncertain:post:${id}`, kind: 'x_uncertain', severity: 'critical', stage: 'x', summary: 'may be live', post_id: id }, { token: T.TOKEN_CLAUDE_X });
   const job = (await call('POST', '/jobs', { job: 'x-publish' }, { token: T.TOKEN_CLAUDE_X })).body.job;
   const fin = await call('POST', `/jobs/${job.id}/finish`, { status: 'error', notes: '#232 UNCERTAIN' }, { token: T.TOKEN_CLAUDE_X });
@@ -91,7 +91,7 @@ test('an UNCERTAIN publication whose tweet shows up is recorded published and it
   assert.equal((await one(`SELECT status FROM issues WHERE fingerprint = ?1`, `job_failed:${job.id}`)).status, 'open');
 
   const tid = idAt(Date.now() - 20 * 60000);
-  const r = await hook([tweet(tid, [`https://dsb.duarte.top/briefings/2026-12-02-cisa-agentic`])]);
+  const r = await hook([tweet(tid, [`https://dsb.duarte.top/briefings/2026-12-02-cisa-agentic-offensive-frameworks-federal-agencies/`])]);
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(r.body.own, 1);
   assert.equal(r.body.inserted, 0, 'own tweets do not go to the radar inbox');
@@ -252,4 +252,14 @@ test('Admin retry is refused on a publication a run claimed minutes ago', async 
   const a = await blogPost(ctx, '2026-12-02-q', 'pending');
   const r = await ctx.call('POST', `/publications/${a.pub.id}/action`, { action: 'retry' }, { internal: true });
   assert.equal(r.body.error, 'publication_in_progress');
+});
+
+test('a blog URL stored with a trailing slash or capitals still matches the tweet link', async () => {
+  const ctx = setup();
+  const { hook, sql, one } = ctx;
+  const a = await blogPost(ctx, '2026-12-03-estapar-vazamento-cartoes-vaga-inteligente', UNCERTAIN);
+  await sql(`UPDATE publications SET url = url || '/' WHERE post_id = ?1 AND channel = 'blog'`, a.id);
+  await sql(`UPDATE publications SET url = replace(url, 'estapar', 'Estapar') WHERE post_id = ?1 AND channel = 'blog'`, a.id);
+  await hook([tweet(idAt(Date.now() - 60000), ['https://dsb.duarte.top/briefings/2026-12-03-estapar-vazamento-cartoes-vaga-inteligente'])]);
+  assert.equal((await one('SELECT status FROM publications WHERE id = ?1', a.pub.id)).status, 'published');
 });
