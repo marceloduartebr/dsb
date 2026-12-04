@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { handle } from '../src/index.js';
 import { createD1 } from './d1-sqlite.mjs';
-import { signWeir, snowflakeTime, toItem } from '../src/xinbox.js';
+import { signWeir, snowflakeTime, toItem, outageSource } from '../src/xinbox.js';
 
 const SECRET = 'whsec_test_000000000000000000000000';
 const CLAUDE = 'claude-0000000000000000000000000000';
@@ -112,6 +112,20 @@ test('webhook: a Weir source outage is one issue for all monitors, and a deliver
   await hook(event('evt_o6', [post('2126639743358369841', 'y https://t.co/b')], { monitorId: 'mon-1' }));
   left = (await call('GET', '/issues?stage=curation')).body.items;
   assert.equal(left.length, 0);
+});
+
+test('webhook: a delivery made before the last outage failure does not close it; one without a monitor closes no monitor issue', async () => {
+  const { hook, call } = setup();
+  await hook({ id: 'evt_q1', type: 'monitor.run.failed', data: { monitorId: 'mon-1', runId: 'r1', errorSummary: 'no source could be reached: x' } });
+  await hook({ id: 'evt_q2', type: 'monitor.run.failed', data: { runId: 'r2', errorSummary: 'query rejected' } });
+  const old = event('evt_q3', [post('2126734751381823585', 'x https://t.co/a')], { monitorId: undefined });
+  old.createdAt = new Date(Date.now() - 3600e3).toISOString();
+  await hook(old);
+  const open = (await call('GET', '/issues?stage=curation')).body.items;
+  assert.deepEqual(open.map((i) => i.kind).sort(), ['weir_monitor_failed', 'weir_source_down']);
+  assert.equal(open.find((i) => i.kind === 'weir_source_down').fingerprint, 'weir:source_down:x');
+  assert.equal(outageSource('no source could be reached: reddit'), 'reddit');
+  assert.equal(outageSource('query rejected'), null);
 });
 
 test('webhook: production relays each verified delivery, unchanged, to WEIR_FORWARD_URL; a bad signature is not relayed', async () => {

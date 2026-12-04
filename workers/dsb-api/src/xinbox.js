@@ -137,40 +137,71 @@ export async function weirWebhook(request, env, ctx) {
     .run();
   if (!first.meta || !first.meta.changes) return json({ ok: true, duplicate: true });
 
+  try {
+    return await handleEvent(db, env, v.eventId.slice(0, 120), ev, type, data, results);
+  } catch (e) {
+    // Let Weir's retry run it again instead of being taken for a duplicate.
+    await db.prepare(`DELETE FROM weir_events WHERE event_id = ?1`).bind(v.eventId.slice(0, 120)).run().catch(() => null);
+    throw e;
+  }
+}
+
+/** The source a Weir error names ("no source could be reached: x"), or null when it is not an outage. */
+export function outageSource(err) {
+  if (!SOURCE_DOWN.test(err)) return null;
+  const m = /no source could be reached:\s*([a-z0-9_-]+)/i.exec(err) || /source[_ ](?:is )?(?:temporarily )?unavailable:\s*([a-z0-9_-]+)/i.exec(err);
+  return (m ? m[1] : 'unknown').toLowerCase().slice(0, 40);
+}
+const SOURCE_NAMES = { x: 'X', reddit: 'Reddit' };
+
+async function handleEvent(db, env, eventId, ev, type, data, results) {
+  const monitor = data.monitorId ? String(data.monitorId).slice(0, 80) : null;
   if (type === 'monitor.run.failed') {
     const err = String(data.errorSummary || 'no detail').slice(0, 300);
-    // Weir itself cannot reach X: every monitor fails at once, so it is one issue, not one per monitor.
-    const outage = SOURCE_DOWN.test(err);
+    // Weir itself cannot reach the source: every monitor fails at once, so it is one issue, not one per monitor.
+    const src = outageSource(err);
+    const name = src ? SOURCE_NAMES[src] || src : '';
     await record(db, {
-      fingerprint: outage ? 'weir:source_down:x' : `weir:run_failed:${data.monitorId || 'unknown'}`,
+      fingerprint: src ? `weir:source_down:${src}` : `weir:run_failed:${monitor || 'unknown'}`,
       source: 'agent',
       check_name: null,
-      kind: outage ? 'weir_source_down' : 'weir_monitor_failed',
+      kind: src ? 'weir_source_down' : 'weir_monitor_failed',
       severity: 'warning',
       stage: 'curation',
       agent: 'weir',
-      summary: outage
-        ? `Weir cannot reach X, so its monitors are failing (latest: monitor ${data.monitorId || '?'}, "${err}")`
-        : `Weir monitor ${data.monitorId || ''} run failed: ${err}`,
+      summary: src
+        ? `Weir cannot reach ${name}, so its monitors are failing (latest: monitor ${monitor || '?'}, "${err}")`
+        : `Weir monitor ${monitor || ''} run failed: ${err}`,
       detail: data,
-      suggested_action: outage
-        ? 'An outage on Weir\'s side: nothing to fix here. The radar falls back to the MINIPC browser and the X self-check waits. This closes itself when Weir delivers again.'
+      suggested_action: src
+        ? `An outage on Weir's side: nothing to fix here. Until it ends the radar finds an empty inbox and backfills with search_x if Weir answers, and the X self-check waits. Moving the radar to the MINIPC browser is a manual rollback (CLAUDE.md). This closes itself when Weir delivers again.`
         : 'Check the monitor in the Weir dashboard; the radar backfills that list with search_x. This closes itself when the monitor delivers again.'
     });
     return json({ ok: true, type });
   }
   if (type !== 'monitor.result.created') return json({ ok: true, type });
 
-  // A delivery proves Weir reaches X again and this monitor works: close the outage and its own failure issue.
-  await db
-    .prepare(
-      `UPDATE issues SET status = 'resolved', resolved_at = ?1, resolved_by = 'weir',
-              resolution = 'Weir delivered monitor results again (' || ?2 || ')'
-       WHERE status IN ('open','in_progress') AND fingerprint IN ('weir:source_down:x', ?3)`
-    )
-    .bind(nowIso(), v.eventId.slice(0, 120), `weir:run_failed:${data.monitorId || 'unknown'}`)
-    .run()
-    .catch(() => null);
+  // A delivery proves Weir reaches its source again: close the outage if the delivery was made after the
+  // last failure (a late retry of an older delivery proves nothing), and this monitor's own failure issue.
+  const made = ev && ev.createdAt && Number.isFinite(Date.parse(ev.createdAt)) ? new Date(ev.createdAt).toISOString() : nowIso();
+  const why = `Weir delivered monitor results again (${eventId})`;
+  const closes = [
+    db.prepare(
+      `UPDATE issues SET status = 'resolved', resolved_at = ?1, resolved_by = 'weir', resolution = ?2
+       WHERE status IN ('open','in_progress') AND kind = 'weir_source_down' AND last_seen_at <= ?3`
+    ).bind(nowIso(), why, made)
+  ];
+  if (monitor) {
+    closes.push(
+      db.prepare(
+        `UPDATE issues SET status = 'resolved', resolved_at = ?1, resolved_by = 'weir', resolution = ?2
+         WHERE status IN ('open','in_progress') AND fingerprint = ?3`
+      ).bind(nowIso(), why, `weir:run_failed:${monitor}`)
+    );
+  }
+  for (const c of closes) {
+    await c.run().catch((e) => console.log(JSON.stringify({ event: 'weir_issue_close_failed', msg: String((e && e.message) || e).slice(0, 200) })));
+  }
 
   const comp = await listCompetitors(db, new URLSearchParams()).catch(() => ({ competitors: [] }));
   let inserted = 0;
@@ -183,7 +214,7 @@ export async function weirWebhook(request, env, ctx) {
     if (String(it.author || '').toLowerCase() === handle) {
       if (it.original) {
         try {
-          if (await storeOwn(db, { ...it, links: it.ownLinks }, v.eventId)) own++;
+          if (await storeOwn(db, { ...it, links: it.ownLinks }, eventId)) own++;
         } catch (e) {
           console.log(JSON.stringify({ event: 'x_own_store_failed', x_id: it.xId, msg: String((e && e.message) || e).slice(0, 200) }));
         }
@@ -204,12 +235,12 @@ export async function weirWebhook(request, env, ctx) {
         `INSERT OR IGNORE INTO x_inbox (x_id, monitor_id, event_id, author, url, text, links, posted_at, competitors, dedup_post_id)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)`
       )
-      .bind(it.xId, data.monitorId ? String(data.monitorId).slice(0, 80) : null, v.eventId.slice(0, 120), it.author, it.url.slice(0, 500), it.text,
+      .bind(it.xId, monitor, eventId, it.author, it.url.slice(0, 500), it.text,
         JSON.stringify(it.links), it.postedAt || nowIso(), names.length ? JSON.stringify(names) : null, dedupPost)
       .run();
     if (res.meta && res.meta.changes) inserted++;
   }
-  await db.prepare(`UPDATE weir_events SET inserted = ?2 WHERE event_id = ?1`).bind(v.eventId.slice(0, 120), inserted).run();
+  await db.prepare(`UPDATE weir_events SET inserted = ?2 WHERE event_id = ?1`).bind(eventId, inserted).run();
   await db.prepare(`DELETE FROM x_inbox WHERE julianday('now') - julianday(received_at) > ?1`).bind(KEEP_DAYS).run();
   let self = null;
   if (own) {
