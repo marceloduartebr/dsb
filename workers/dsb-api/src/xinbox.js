@@ -150,9 +150,12 @@ export async function weirWebhook(request, env, ctx) {
 export function outageSource(err) {
   if (!SOURCE_DOWN.test(err)) return null;
   const m = /no source could be reached:\s*([a-z0-9_-]+)/i.exec(err) || /source[_ ](?:is )?(?:temporarily )?unavailable:\s*([a-z0-9_-]+)/i.exec(err);
-  return (m ? m[1] : 'unknown').toLowerCase().slice(0, 40);
+  const src = (m ? m[1] : 'x').toLowerCase().slice(0, 40); // our monitors all read X
+  return SOURCE_ALIASES[src] || src;
 }
+const SOURCE_ALIASES = { twitter: 'x' };
 const SOURCE_NAMES = { x: 'X', reddit: 'Reddit' };
+const weirTime = (ev) => (ev && ev.createdAt && Number.isFinite(Date.parse(ev.createdAt)) ? new Date(ev.createdAt).toISOString() : null);
 
 async function handleEvent(db, env, eventId, ev, type, data, results) {
   const monitor = data.monitorId ? String(data.monitorId).slice(0, 80) : null;
@@ -172,36 +175,31 @@ async function handleEvent(db, env, eventId, ev, type, data, results) {
       summary: src
         ? `Weir cannot reach ${name}, so its monitors are failing (latest: monitor ${monitor || '?'}, "${err}")`
         : `Weir monitor ${monitor || ''} run failed: ${err}`,
-      detail: data,
+      // Weir's own time of the failure, so a later delivery is compared Weir clock to Weir clock.
+      detail: { ...data, failed_at: weirTime(ev) },
       suggested_action: src
         ? `An outage on Weir's side: nothing to fix here. Until it ends the radar finds an empty inbox and backfills with search_x if Weir answers, and the X self-check waits. Moving the radar to the MINIPC browser is a manual rollback (CLAUDE.md). This closes itself when Weir delivers again.`
-        : 'Check the monitor in the Weir dashboard; the radar backfills that list with search_x. This closes itself when the monitor delivers again.'
+        : 'Check the monitor in the Weir dashboard; the radar backfills that list with search_x. This closes itself on the monitor\'s next delivery with results; resolve it by hand if the monitor works but stays quiet.'
     });
     return json({ ok: true, type });
   }
   if (type !== 'monitor.result.created') return json({ ok: true, type });
 
-  // A delivery proves Weir reaches its source again: close the outage if the delivery was made after the
-  // last failure (a late retry of an older delivery proves nothing), and this monitor's own failure issue.
-  const made = ev && ev.createdAt && Number.isFinite(Date.parse(ev.createdAt)) ? new Date(ev.createdAt).toISOString() : nowIso();
-  const why = `Weir delivered monitor results again (${eventId})`;
-  const closes = [
-    db.prepare(
-      `UPDATE issues SET status = 'resolved', resolved_at = ?1, resolved_by = 'weir', resolution = ?2
-       WHERE status IN ('open','in_progress') AND kind = 'weir_source_down' AND last_seen_at <= ?3`
-    ).bind(nowIso(), why, made)
-  ];
-  if (monitor) {
-    closes.push(
-      db.prepare(
-        `UPDATE issues SET status = 'resolved', resolved_at = ?1, resolved_by = 'weir', resolution = ?2
-         WHERE status IN ('open','in_progress') AND fingerprint = ?3`
-      ).bind(nowIso(), why, `weir:run_failed:${monitor}`)
-    );
-  }
-  for (const c of closes) {
-    await c.run().catch((e) => console.log(JSON.stringify({ event: 'weir_issue_close_failed', msg: String((e && e.message) || e).slice(0, 200) })));
-  }
+  // A delivery proves Weir reaches X again: it closes the X outage and this monitor's own failure (and a failure
+  // that named no monitor), but only failures from before it was made, so a late retry of an older delivery proves nothing.
+  // Times are Weir's (failed_at in the issue's detail vs the delivery's createdAt); last_seen_at is the fallback.
+  const made = weirTime(ev) || nowIso();
+  const fps = ['weir:source_down:x', 'weir:run_failed:unknown'];
+  if (monitor) fps.push(`weir:run_failed:${monitor}`);
+  await db
+    .prepare(
+      `UPDATE issues SET status = 'resolved', resolved_at = ?1, resolved_by = 'auto', resolution = ?2
+       WHERE status IN ('open','in_progress') AND fingerprint IN (?4, ?5, ?6)
+         AND COALESCE(json_extract(detail, '$.failed_at'), last_seen_at) <= ?3`
+    )
+    .bind(nowIso(), `Weir delivered monitor results again (${eventId})`, made, fps[0], fps[1], fps[2] || fps[1])
+    .run()
+    .catch((e) => console.log(JSON.stringify({ event: 'weir_issue_close_failed', msg: String((e && e.message) || e).slice(0, 200) })));
 
   const comp = await listCompetitors(db, new URLSearchParams()).catch(() => ({ competitors: [] }));
   let inserted = 0;
@@ -242,6 +240,11 @@ async function handleEvent(db, env, eventId, ev, type, data, results) {
   }
   await db.prepare(`UPDATE weir_events SET inserted = ?2 WHERE event_id = ?1`).bind(eventId, inserted).run();
   await db.prepare(`DELETE FROM x_inbox WHERE julianday('now') - julianday(received_at) > ?1`).bind(KEEP_DAYS).run();
+  // On a retry of a delivery that failed midway, its own tweets are already stored: still run the self-check.
+  if (!own) {
+    const prior = await db.prepare(`SELECT 1 AS x FROM x_own WHERE event_id = ?1 LIMIT 1`).bind(eventId).first().catch(() => null);
+    if (prior) own = 1;
+  }
   let self = null;
   if (own) {
     self = await followUp(db, Date.now(), ownHandle(env)); // never throws

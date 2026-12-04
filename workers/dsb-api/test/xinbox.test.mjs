@@ -114,7 +114,7 @@ test('webhook: a Weir source outage is one issue for all monitors, and a deliver
   assert.equal(left.length, 0);
 });
 
-test('webhook: a delivery made before the last outage failure does not close it; one without a monitor closes no monitor issue', async () => {
+test('webhook: a delivery made before the last outage failure does not close it; a newer one closes it', async () => {
   const { hook, call } = setup();
   await hook({ id: 'evt_q1', type: 'monitor.run.failed', data: { monitorId: 'mon-1', runId: 'r1', errorSummary: 'no source could be reached: x' } });
   await hook({ id: 'evt_q2', type: 'monitor.run.failed', data: { runId: 'r2', errorSummary: 'query rejected' } });
@@ -124,7 +124,10 @@ test('webhook: a delivery made before the last outage failure does not close it;
   const open = (await call('GET', '/issues?stage=curation')).body.items;
   assert.deepEqual(open.map((i) => i.kind).sort(), ['weir_monitor_failed', 'weir_source_down']);
   assert.equal(open.find((i) => i.kind === 'weir_source_down').fingerprint, 'weir:source_down:x');
+  await hook(event('evt_q4', [post('2126639743358369841', 'y https://t.co/b')], { monitorId: undefined }));
+  assert.equal((await call('GET', '/issues?stage=curation')).body.items.length, 0, 'a fresh delivery closes the outage and the failure with no monitor');
   assert.equal(outageSource('no source could be reached: reddit'), 'reddit');
+  assert.equal(outageSource('no source could be reached: twitter'), 'x');
   assert.equal(outageSource('query rejected'), null);
 });
 
