@@ -12,6 +12,7 @@ import { ownHandle, storeOwn, followUp } from './xself.js';
  *                      link, no dedup hit and no competitor name (the radar's candidates).
  */
 const SKEW_S = 300;
+const SOURCE_DOWN = /no source could be reached|source (is )?(temporarily )?unavailable|source_unavailable/i;
 const KEEP_DAYS = 30;
 const MAX_ITEMS = 100;
 
@@ -137,21 +138,39 @@ export async function weirWebhook(request, env, ctx) {
   if (!first.meta || !first.meta.changes) return json({ ok: true, duplicate: true });
 
   if (type === 'monitor.run.failed') {
+    const err = String(data.errorSummary || 'no detail').slice(0, 300);
+    // Weir itself cannot reach X: every monitor fails at once, so it is one issue, not one per monitor.
+    const outage = SOURCE_DOWN.test(err);
     await record(db, {
-      fingerprint: `weir:run_failed:${data.monitorId || 'unknown'}`,
+      fingerprint: outage ? 'weir:source_down:x' : `weir:run_failed:${data.monitorId || 'unknown'}`,
       source: 'agent',
       check_name: null,
-      kind: 'weir_monitor_failed',
+      kind: outage ? 'weir_source_down' : 'weir_monitor_failed',
       severity: 'warning',
       stage: 'curation',
       agent: 'weir',
-      summary: `Weir monitor ${data.monitorId || ''} run failed: ${String(data.errorSummary || 'no detail').slice(0, 300)}`,
+      summary: outage
+        ? `Weir cannot reach X, so its monitors are failing (latest: monitor ${data.monitorId || '?'}, "${err}")`
+        : `Weir monitor ${data.monitorId || ''} run failed: ${err}`,
       detail: data,
-      suggested_action: 'Check the monitor in the Weir dashboard; the radar backfills that list with search_x.'
+      suggested_action: outage
+        ? 'An outage on Weir\'s side: nothing to fix here. The radar falls back to the MINIPC browser and the X self-check waits. This closes itself when Weir delivers again.'
+        : 'Check the monitor in the Weir dashboard; the radar backfills that list with search_x. This closes itself when the monitor delivers again.'
     });
     return json({ ok: true, type });
   }
   if (type !== 'monitor.result.created') return json({ ok: true, type });
+
+  // A delivery proves Weir reaches X again and this monitor works: close the outage and its own failure issue.
+  await db
+    .prepare(
+      `UPDATE issues SET status = 'resolved', resolved_at = ?1, resolved_by = 'weir',
+              resolution = 'Weir delivered monitor results again (' || ?2 || ')'
+       WHERE status IN ('open','in_progress') AND fingerprint IN ('weir:source_down:x', ?3)`
+    )
+    .bind(nowIso(), v.eventId.slice(0, 120), `weir:run_failed:${data.monitorId || 'unknown'}`)
+    .run()
+    .catch(() => null);
 
   const comp = await listCompetitors(db, new URLSearchParams()).catch(() => ({ competitors: [] }));
   let inserted = 0;

@@ -93,6 +93,27 @@ test('webhook: run failure becomes an issue; the X token can read the inbox', as
   assert.equal((await hook({ id: 'evt_5', type: 'webhook.test', data: {} })).status, 200);
 });
 
+test('webhook: a Weir source outage is one issue for all monitors, and a delivery closes it and the monitor\'s own failure', async () => {
+  const { hook, call } = setup();
+  const fail = (id, mon, err) => hook({ id, type: 'monitor.run.failed', data: { monitorId: mon, runId: id, errorSummary: err } });
+  await fail('evt_o1', 'mon-1', 'no source could be reached: x');
+  await fail('evt_o2', 'mon-2', 'no source could be reached: x');
+  await fail('evt_o3', 'mon-1', 'no source could be reached: x');
+  await fail('evt_o4', 'mon-1', 'query rejected');
+  const open = (await call('GET', '/issues?stage=curation')).body.items;
+  const down = open.filter((i) => i.kind === 'weir_source_down');
+  assert.equal(down.length, 1);
+  assert.equal(down[0].occurrences, 3);
+  assert.equal(open.filter((i) => i.kind === 'weir_monitor_failed').length, 1);
+  // mon-2 delivers: the outage closes; mon-1's own failure stays until mon-1 delivers.
+  await hook(event('evt_o5', [post('2126734751381823585', 'x https://t.co/a')], { monitorId: 'mon-2' }));
+  let left = (await call('GET', '/issues?stage=curation')).body.items.map((i) => i.kind);
+  assert.deepEqual(left, ['weir_monitor_failed']);
+  await hook(event('evt_o6', [post('2126639743358369841', 'y https://t.co/b')], { monitorId: 'mon-1' }));
+  left = (await call('GET', '/issues?stage=curation')).body.items;
+  assert.equal(left.length, 0);
+});
+
 test('webhook: production relays each verified delivery, unchanged, to WEIR_FORWARD_URL; a bad signature is not relayed', async () => {
   const { hook, env } = setup();
   env.WEIR_FORWARD_URL = 'https://dsb-api-stg.example/webhooks/weir';
