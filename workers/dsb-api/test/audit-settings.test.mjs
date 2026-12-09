@@ -160,3 +160,27 @@ test('an agent-reported issue that escalates from warning to error pushes once',
   await rep('error');
   assert.equal(pushes().length, 1, 'no repeat');
 });
+
+test('no push for issues already red before the sweep (deploy backlog); a flapping condition pushes once a day', async () => {
+  const { call, sql, env } = setup();
+  const pushes = () => env.DB._db.prepare("SELECT dedup_key FROM push_outbox WHERE kind = 'issue'").all();
+  const a = await post(call);
+  await call('POST', `/posts/${a}/status`, { to: 'approved' });
+  sql('UPDATE posts SET approved_at = ? WHERE id = ?', ago(90), a);
+  await call('POST', '/sweep', {});
+  assert.equal(pushes().length, 1);
+  env.DB._db.prepare('DELETE FROM push_outbox').run(); // as if it was red before push-on-red existed
+  await call('POST', '/sweep', {});
+  assert.equal(pushes().length, 0, 'already red before this sweep: no push');
+  // Flap: the cover appears (auto-resolved), then goes away again the same day (a new issue id).
+  sql("UPDATE posts SET image_source = 'og', image_url = 'https://covers.duarte.top/covers/a.jpg' WHERE id = ?", a);
+  await call('POST', '/sweep', {});
+  sql("UPDATE posts SET image_source = 'none', image_url = NULL WHERE id = ?", a);
+  await call('POST', '/sweep', {});
+  assert.equal(pushes().length, 1, 'turned red again: pushes');
+  sql("UPDATE posts SET image_source = 'og', image_url = 'https://covers.duarte.top/covers/a.jpg' WHERE id = ?", a);
+  await call('POST', '/sweep', {});
+  sql("UPDATE posts SET image_source = 'none', image_url = NULL WHERE id = ?", a);
+  await call('POST', '/sweep', {});
+  assert.equal(pushes().length, 1, 'same fingerprint, same day: no second push');
+});

@@ -1,5 +1,5 @@
 import { ApiError, nowIso, nz } from './http.js';
-import { issuePush, pushSettings } from './push.js';
+import { issuePush } from './push.js';
 
 const SEVERITIES = ['info', 'warning', 'error', 'critical'];
 const STAGES = ['curation', 'review', 'cover', 'approval', 'blog', 'linkedin', 'x', 'job', 'load', 'api'];
@@ -30,6 +30,10 @@ export async function record(db, p) {
     .bind(p.fingerprint)
     .first();
   if (ignored) return { id: ignored.id, status: 'ignored', ignored: true };
+  const red = (v) => v === 'error' || v === 'critical';
+  const before = red(p.severity)
+    ? await db.prepare(`SELECT severity FROM issues WHERE fingerprint = ?1 AND status IN ${OPEN} LIMIT 1`).bind(String(p.fingerprint).slice(0, 300)).first()
+    : null;
   const row = await db
     .prepare(UPSERT)
     .bind(
@@ -49,7 +53,8 @@ export async function record(db, p) {
       nowIso()
     )
     .first();
-  await issuePush(db, row, p);
+  // Push when this report made it red: a new red issue, or a warning that escalated. A repeat of a red one does not.
+  if (red(p.severity) && !(before && red(before.severity))) await issuePush(db, row, p);
   return row;
 }
 
@@ -177,6 +182,8 @@ export async function markNotified(db, ids) {
 }
 
 const VIEW_OK = /^v_hc_[a-z_]+$/;
+const RED_OPEN = `SELECT id, kind, severity, stage, summary, fingerprint FROM issues
+                  WHERE source = 'health' AND status IN ${OPEN} AND severity IN ('error', 'critical')`;
 
 /**
  * Sweep: opens/updates what the checks find and closes what stopped happening.
@@ -186,6 +193,13 @@ export async function sweep(db) {
   const started = nowIso();
   const checks = (await db.prepare('SELECT name, view_name FROM health_checks WHERE enabled = 1 ORDER BY name').all()).results || [];
   const out = { started_at: started, checks: 0, opened_or_seen: 0, resolved: 0, failures: [] };
+  let redBefore = new Set();
+  try {
+    redBefore = new Set((((await db.prepare(RED_OPEN).all()).results) || []).map((r) => r.id));
+  } catch {
+    /* no push this sweep rather than a burst */
+    redBefore = null;
+  }
   for (const c of checks) {
     if (!VIEW_OK.test(c.view_name)) {
       out.failures.push({ check: c.name, error: 'invalid view_name' });
@@ -221,24 +235,15 @@ export async function sweep(db) {
       out.failures.push({ check: c.name, error: String((e && e.message) || e).slice(0, 200) });
     }
   }
-  // Push each open red health issue once (new as error, or a warning that escalated), any day (Marcelo,
-  // 2026-12-09). One query finds the red ones never queued; the outbox's dedup key keeps it to one push per issue.
+  // Push a health issue when it turns red in this sweep (opened as error/critical, or a warning that escalated),
+  // any day (Marcelo, 2026-12-09). Issues already red before the sweep (e.g. at deploy) do not push; a condition
+  // that flaps pushes at most once a day (dedup key red:<fingerprint>:<BRT day>). Two queries per sweep.
   try {
-    // With the issues push off only critical ones go (as in issuePush); a failed scheduled run is pushed by its
-    // fire (run_failed), so those are left out here. Both keep the per-sweep D1 query count small.
-    const issuesOn = (await pushSettings(db)).issues !== 'off';
-    const red = (await db
-      .prepare(
-        `SELECT i.id, i.kind, i.severity, i.stage, i.summary, i.fingerprint FROM issues i
-         WHERE i.source = 'health' AND i.status IN ${OPEN} AND i.severity IN (${issuesOn ? "'error', " : ''}'critical')
-           AND NOT EXISTS (SELECT 1 FROM push_outbox o WHERE o.dedup_key = 'issue:' || i.id)
-           AND NOT (i.kind = 'job_failed' AND EXISTS (SELECT 1 FROM schedule_fires f
-                    WHERE f.job_run_id = CAST(substr(i.fingerprint, instr(i.fingerprint, ':') + 1) AS INTEGER)))
-         ORDER BY i.id LIMIT 5`
-      )
-      .all()).results || [];
-    for (const r of red) await issuePush(db, { id: r.id, occurrences: 1 }, r);
-    out.pushed = red.length;
+    const after = (await db.prepare(RED_OPEN).all()).results || [];
+    const fresh = redBefore ? after.filter((r) => !redBefore.has(r.id)) : [];
+    const day = new Date(Date.parse(started) - 3 * 3600000).toISOString().slice(0, 10);
+    for (const r of fresh.slice(0, 5)) await issuePush(db, r, r, undefined, `red:${r.fingerprint}:${day}`);
+    out.turned_red = fresh.length;
   } catch (e) {
     out.failures.push({ check: 'push', error: String((e && e.message) || e).slice(0, 200) });
   }
