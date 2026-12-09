@@ -124,3 +124,27 @@ test('LinkedIn lag in SQL matches the plan business-day rule for every offset fr
     else assert.match(li.summary, new RegExp(`^LinkedIn ${bd} business days? behind`), `post ${id}`);
   }
 });
+
+test('a health issue pushes once when it turns red (new error or escalated warning), not on later sweeps', async () => {
+  const { call, sql, env } = setup();
+  const pushes = () => env.DB._db.prepare("SELECT dedup_key, title, body FROM push_outbox WHERE kind = 'issue'").all();
+  const a = await post(call);
+  await call('POST', `/posts/${a}/status`, { to: 'approved' });
+  sql('UPDATE posts SET approved_at = ? WHERE id = ?', ago(10), a);
+  await call('POST', '/sweep', {});
+  assert.equal(pushes().length, 0, 'a warning does not push');
+  sql('UPDATE posts SET approved_at = ? WHERE id = ?', ago(40), a);
+  await call('POST', '/sweep', {});
+  const p1 = pushes();
+  assert.equal(p1.length, 1, 'the escalation to error pushes');
+  assert.match(p1[0].title, /^Problem #\d+ \(cover\)$/);
+  assert.match(p1[0].body, /^No cover, approved 40 min ago/);
+  await call('POST', '/sweep', {});
+  assert.equal(pushes().length, 1, 'no repeat while it stays red');
+  await call('PATCH', '/push/settings', { settings: { issues: 'off' } }, { internal: true });
+  const b = await post(call);
+  await call('POST', `/posts/${b}/status`, { to: 'approved' });
+  sql('UPDATE posts SET approved_at = ? WHERE id = ?', ago(90), b);
+  await call('POST', '/sweep', {});
+  assert.equal(pushes().length, 1, 'issues push setting off: no push');
+});

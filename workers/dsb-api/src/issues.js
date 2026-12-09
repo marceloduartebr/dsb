@@ -192,6 +192,9 @@ export async function sweep(db) {
       continue;
     }
     try {
+      const RED = `SELECT id, kind, severity, stage, summary, fingerprint FROM issues
+                   WHERE source = 'health' AND check_name = ?1 AND status IN ${OPEN} AND severity IN ('error', 'critical')`;
+      const redBefore = new Set((((await db.prepare(RED).bind(c.name).all()).results) || []).map((r) => r.id));
       const ins = await db
         .prepare(
           `INSERT INTO issues (fingerprint, source, check_name, kind, severity, stage, post_id, publication_id,
@@ -214,6 +217,11 @@ export async function sweep(db) {
         )
         .bind(c.name, started)
         .run();
+      // Push each health issue once, when it turns red (new as error, or a warning that escalated), any day
+      // (Marcelo, 2026-12-09). Same rules as agent reports: issues push setting, quiet hours, one push per issue.
+      for (const r of ((await db.prepare(RED).bind(c.name).all()).results) || []) {
+        if (!redBefore.has(r.id)) await issuePush(db, { id: r.id, occurrences: 1 }, r);
+      }
       out.checks++;
       out.opened_or_seen += (ins.meta && ins.meta.changes) || 0;
       out.resolved += (fix.meta && fix.meta.changes) || 0;
