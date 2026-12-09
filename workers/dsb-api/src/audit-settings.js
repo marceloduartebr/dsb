@@ -13,13 +13,16 @@ export const AUDIT_SETTINGS = {
 };
 const PAIRS = [['linkedin_warn_bdays', 'linkedin_error_bdays'], ['x_warn_bdays', 'x_error_bdays']];
 
-/** Current values, defaults filled in. Never throws: a missing table means the defaults. */
-export async function auditSettings(db) {
+/**
+ * Current values, defaults filled in. A read error (e.g. before migration 0016) means the defaults, except with
+ * strict (used by the save), which throws so a save never starts from defaults that hide the saved values.
+ */
+export async function auditSettings(db, { strict = false } = {}) {
   const out = Object.fromEntries(Object.entries(AUDIT_SETTINGS).map(([k, d]) => [k, d.default]));
   try {
     for (const r of (await db.prepare('SELECT key, value FROM audit_settings').all()).results || []) if (r.key in out) out[r.key] = Number(r.value);
-  } catch {
-    /* before migration 0016 */
+  } catch (e) {
+    if (strict) throw e; // a save must not start from the defaults
   }
   return out;
 }
@@ -36,7 +39,7 @@ export async function saveAuditSettings(db, body, session) {
   if (session.via !== 'internal') throw new ApiError(403, 'audit_settings_admin_only', 'Only DSB Admin changes the audit thresholds');
   const want = (body && body.settings) || {};
   if (typeof want !== 'object' || Array.isArray(want)) throw new ApiError(422, 'invalid_value', 'settings must be an object');
-  const current = await auditSettings(db);
+  const current = await auditSettings(db, { strict: true });
   const next = { ...current };
   for (const [k, raw] of Object.entries(want)) {
     const d = AUDIT_SETTINGS[k];
