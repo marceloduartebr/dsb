@@ -38,7 +38,7 @@ export function montarAreas(r) {
 
   // Blog: today's briefings live in PT/ES/EN with a working cover.
   const blog = r.blog || {};
-  if (blog.ok === false && blog.erro) add('blog', 'bad', `Catalog unavailable (${blog.status ?? blog.erro})`);
+  if (blog.ok === false && blog.erro) add('blog', 'bad', `Catalog unavailable (${blog.status ?? blog.erro})`, { chave: 'blog:catalog' });
   for (const i of blog.itens || []) {
     const pg = i.paginas || {};
     if (pg.pt !== 200 || pg.es !== 200 || pg.en !== 200) add('blog', 'bad', `${i.slug}: PT ${pg.pt} / ES ${pg.es} / EN ${pg.en}`);
@@ -66,7 +66,7 @@ export function montarAreas(r) {
 
   // Curation: nothing added by the first check of the day.
   if (apiOk && r.slot === '07:50' && n.novosHoje && n.novosHoje.total === 0) add('curation', 'bad', 'Nothing added today by 07:50');
-  if (n.ativo && !n.ok) add('jobs', 'bad', `Could not read dsb-api: ${n.erro || 'error'}`);
+  if (n.ativo && !n.ok) add('jobs', 'bad', `Could not read dsb-api: ${n.erro || 'error'}`, { chave: 'jobs:dsb-api-read' });
 
   for (const i of issues) {
     const sev = sevOf(i.severity);
@@ -128,6 +128,11 @@ export function problemasDasAreas(areas) {
  */
 export function problemasProprios(areas) {
   return areas.flatMap((a) => a.itens.filter((x) => x.sev === 'bad' && !x.issue).map((x) => `${a.nome}: ${x.texto}`));
+}
+
+/** One stable key per own finding (its text, or a fixed key where the text carries a changing error). */
+export function chavesProprias(areas) {
+  return areas.flatMap((a) => a.itens.filter((x) => x.sev === 'bad' && !x.issue).map((x) => x.chave || `${a.id}:${x.texto}`));
 }
 
 /** Warnings (yellow) as "Area: text". */

@@ -1,5 +1,5 @@
 import { toEnglish } from './i18n.js';
-import { montarAreas, problemasDasAreas, alertasDasAreas, problemasProprios } from './areas.js';
+import { montarAreas, problemasDasAreas, alertasDasAreas, problemasProprios, chavesProprias } from './areas.js';
 /** Problems (red): every error/critical item of the areas, as "Area: text". Pure. */
 export function calcularProblemas(r) {
   return problemasDasAreas(montarAreas(r));
@@ -45,10 +45,11 @@ function assinatura(alerta) {
 export async function enviarAlertas(env, r) {
   const alerta = montarAlerta(r, env);
   if (env.ALERTAS !== 'on') return { enviado: false, motivo: 'alertas_off', problemas: r.problemas.length };
-  if (!alerta) return { enviado: false, motivo: 'sem_problemas' };
+  if (!alerta) return { enviado: false, motivo: (r.problemas || []).length ? 'so_issues' : 'sem_problemas' }; // so_issues: dsb-api pushes those
   if (!env.PUSH_AGENDA || typeof env.PUSH_AGENDA.fetch !== 'function') return { enviado: false, motivo: 'sem_binding' };
   if (!env.ALERTA_TOKEN) return { enviado: false, motivo: 'sem_token' };
-  const sig = assinatura(alerta); // own findings only: no ages in the text, so it is a stable repeat key
+  // Repeat key: the own findings themselves (fixed keys where the text carries a changing error message).
+  const sig = r.problemas.length ? `own|${chavesProprias(montarAreas(r)).sort().join('|')}` : assinatura(alerta);
   const kv = env.DSB_AUDITOR;
   if (kv && r.slot !== 'manual') { // 'manual' = POST /rodar (bearer); the panel's Run now is slot 'panel' and keeps this check
     try {
