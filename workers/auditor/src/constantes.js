@@ -2,13 +2,11 @@
 export const SITE = 'https://dsb.duarte.top';
 export const CAPAS_HOST = 'covers.duarte.top';
 export const REPO = 'marceloduartebr/dsb';
-export const NOTION_DS = 'd69d8348-e339-459d-86a1-935e6ce7fded';
-export const NOTION_VERSAO = '2025-09-03';
 export const UA = 'DSB-Auditor/1.0';
 
-/** Horários de auditoria (America/Sao_Paulo, UTC−3 fixo, dias úteis). Cron: "15,30,50 11-22 * * 1-5". */
+/** Audit times (America/Sao_Paulo, fixed UTC−3), every day since 2026-12-09 (Marcelo). Cron: "15,30,50 10-21 * * *". */
 export const SLOTS_BRT = ['07:50', '08:15', '09:15', '09:50', '17:50', '18:15'];
-export const CRON = '15,30,50 11-22 * * 1-5';
+export const CRON = '15,30,50 10-21 * * *';
 export const OFFSET_BRT_MIN = -180;
 
 /** Orçamento de subrequests externas (Workers Free = 50 por invocação). */

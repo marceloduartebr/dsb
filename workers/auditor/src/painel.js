@@ -1,4 +1,4 @@
-import { capasFaltando } from './auditoria.js';
+import { montarAreas, problemasDasAreas, alertasDasAreas } from './areas.js';
 import { X_FIXABLE } from './fila-api.js';
 import { emBrasilia } from './horario.js';
 import { SITE } from './constantes.js';
@@ -24,210 +24,171 @@ function fmtIsoBrt(iso) {
 
 /** What started the run: a scheduled slot, opening the panel (STG) or a manual run. */
 function origemExecucao(slot) {
-  if (slot === 'view') return 'Rodou ao abrir o painel';
-  if (slot === 'manual') return 'Rodada manual';
-  return /^\d\d:\d\d$/.test(String(slot || '')) ? `Checagem agendada das ${slot}` : `Slot ${slot || '—'}`;
+  if (slot === 'view') return 'Ran when the panel was opened';
+  if (slot === 'manual') return 'Run by hand';
+  if (slot === 'panel') return 'Run from the panel';
+  return /^\d\d:\d\d$/.test(String(slot || '')) ? `Scheduled check at ${slot}` : `Slot ${slot || '—'}`;
 }
 
-function badge(ok, labelOk = 'OK', labelBad = 'Problema') {
-  if (ok === 'alerta') return '<span class="warn">Alerta</span>';
-  if (ok === true) return `<span class="ok">${esc(labelOk)}</span>`;
-  if (ok === false) return `<span class="bad">${esc(labelBad)}</span>`;
-  return `<span class="na">—</span>`;
-}
-
-function linha(nome, ok, detalhe) {
-  return `<tr><td>${esc(nome)}</td><td>${badge(ok)}</td><td class="det">${esc(detalhe || '')}</td></tr>`;
-}
-
-function checagens(r) {
-  const rows = [];
-  const blog = r.blog || {};
-  if (blog.ok === false) {
-    rows.push(linha('Blog (catálogo)', false, blog.erro || `HTTP ${blog.status || '?'}`));
-  } else {
-    const itens = blog.itens || [];
-    let pt = true, es = true, en = true, capas = true;
-    const falhas = [];
-    for (const i of itens) {
-      if (i.paginas?.pt !== 200) { pt = false; falhas.push(`${i.slug} PT ${i.paginas?.pt}`); }
-      if (i.paginas?.es !== 200) { es = false; falhas.push(`${i.slug} ES ${i.paginas?.es}`); }
-      if (i.paginas?.en !== 200) { en = false; falhas.push(`${i.slug} EN ${i.paginas?.en}`); }
-      if (!i.capa?.ok) { capas = false; falhas.push(`${i.slug} capa`); }
-    }
-    const resumo = `${blog.total ?? 0} briefing(s) hoje`;
-    rows.push(linha('Blog PT', pt, resumo));
-    rows.push(linha('Blog ES', es, pt && es && en ? resumo : falhas.filter((f) => f.includes(' ES ')).join('; ') || resumo));
-    rows.push(linha('Blog EN', en, pt && es && en ? resumo : falhas.filter((f) => f.includes(' EN ')).join('; ') || resumo));
-    rows.push(linha('Capas (blog)', capas, capas ? 'todas ok' : falhas.filter((f) => f.includes('capa')).join('; ')));
-  }
-
-  const qd = r.quadrado;
-  if (qd && qd.ativo) {
-    const pos = qd.positivas || [];
-    const det = pos.length
-      ? pos.map((q) => (q.origem === 'fila' ? `fila: ${(q.topic || q.id || '').slice(0, 60)}` : q.slug)).join('; ')
-      : `${qd.checadas} checada(s)` + (qd.pendentes ? ` · ${qd.pendentes} na próxima rodada` : '');
-    rows.push(linha('Capas (escudo sem quadrado)', pos.length === 0, det));
-  }
-
-  const gh = r.github || {};
-  rows.push(linha(
-    'Commits',
-    gh.ok !== false && !!(gh.commits && gh.commits.length),
-    gh.ok === false
-      ? (gh.erro || 'falhou')
-      : `${(gh.commits || []).length} recentes` + (gh.fonte ? ` (${gh.fonte})` : '') + (gh.erro ? `; aviso: ${gh.erro}` : ''),
-  ));
-  const pe = gh.pushEvento;
-  if (pe == null) {
-    rows.push(linha('Push evento (Action)', null, 'sem dado nesta execução'));
-  } else {
-    const okPe = pe.conclusao === 'success' || pe.status === 'completed' && pe.conclusao !== 'failure';
-    rows.push(linha('Push evento (Action)', pe.conclusao !== 'failure', `${pe.conclusao || pe.status || '?'}${pe.sha ? ` @ ${pe.sha}` : ''}`));
-  }
-
-  const push = r.push || {};
-  rows.push(linha('Push /health', !!push.ok, push.ok ? `HTTP ${push.health || 200}` : (push.erro || `HTTP ${push.health || '?'}`)));
-
-  const n = r.notion || {};
-  const rotulo = n.fonte === 'api' ? 'D1 queue (dsb-api-stg)' : 'Notion (fila)';
-  if (!n.ativo) {
-    rows.push(linha('Notion (fila)', null, 'desligado'));
-  } else if (!n.ok) {
-    rows.push(linha(rotulo, false, n.erro || 'erro'));
-  } else {
-    const sc = n.semCapa || [];
-    const scAlerta = sc.filter((c) => c.severidade === 'alerta').length;
-    const scProb = sc.length - scAlerta;
-    const det = [
-      `${n.novosHoje?.total ?? 0} adicionados hoje`,
-      `${n.novosHoje?.aindaNovo ?? 0} ainda Novo`,
-      `${sc.length} sem capa` + (sc.length ? ` (${scAlerta} alerta, ${scProb} problema)` : ''),
-      `${n.publicadosHoje ?? 0} publicados`,
-      `${(n.publicadosSemUrn || []).length} sem URN`,
-    ].join(' · ');
-    const okN = scProb === 0 && (n.publicadosSemUrn || []).length === 0 ? (scAlerta ? 'alerta' : true) : false;
-    rows.push(linha(rotulo, okN, det));
-  }
-  return rows.join('\n');
-}
-
-// Issue filter: client-side, preset and kept in the address (?sev=&stage=) so a filtered view can be linked.
+// Issue filter (All open issues): client-side, preset and kept in the address (?sev=&stage=) so a view can be linked.
 const ISSUES_JS = `<script>(function(){
 var box=document.getElementById('issues-filtro'),lista=document.getElementById('issues-lista'),n=document.getElementById('issues-n');
 if(!box||!lista)return;var sel={sev:box.querySelector('[data-f=sev]'),stage:box.querySelector('[data-f=stage]')};
 var q=new URLSearchParams(location.search);
 ['sev','stage'].forEach(function(k){var v=q.get(k);if(v&&sel[k].querySelector('option[value="'+v.replace(/"/g,'')+'"]'))sel[k].value=v;});
+if(q.get('sev')||q.get('stage')){var d=document.getElementById('issues');if(d)d.open=true;}
 function aplica(){var s=sel.sev.value,st=sel.stage.value,c=0;
  lista.querySelectorAll('li').forEach(function(li){var ok=(!s||li.dataset.sev===s)&&(!st||li.dataset.stage===st);li.hidden=!ok;if(ok)c++;});
  n.textContent=c+' shown';var u=new URL(location.href);
  ['sev','stage'].forEach(function(k){if(sel[k].value)u.searchParams.set(k,sel[k].value);else u.searchParams.delete(k);});
- u.searchParams.delete('run');history.replaceState(null,'',u.pathname+u.search+u.hash);}
+ u.searchParams.delete('run');u.searchParams.delete('ok');u.searchParams.delete('err');history.replaceState(null,'',u.pathname+u.search+u.hash);}
 sel.sev.addEventListener('change',aplica);sel.stage.addEventListener('change',aplica);aplica();
 })();</script>`;
 
 const SEV_ORDER = { critical: 0, error: 1, warning: 2, info: 3 };
-function issuesHtml(r) {
-  const n = r.notion || {};
-  if (n.fonte !== 'api') return '';
-  if (!n.ok) return `<section class="card"><h2>Issues (dsb-api-stg)</h2><p class="bad">${esc(n.erro || 'error')}</p></section>`;
-  const list = [...(n.issues || [])].sort((a, b) => (SEV_ORDER[a.severity] ?? 9) - (SEV_ORDER[b.severity] ?? 9));
-  const counts = {};
-  for (const i of list) counts[i.severity] = (counts[i.severity] || 0) + 1;
-  const cls = { critical: 'bad', error: 'bad', warning: 'warn', info: 'muted' };
-  const head = ['critical', 'error', 'warning', 'info'].map((s) => `${s}: <strong>${counts[s] || 0}</strong>`).join(' · ');
-  const sw = n.sweep ? `<p class="muted">Sweep: ${esc(n.sweep.checks)} checks, ${esc(n.sweep.opened_or_seen)} opened or seen, ${esc(n.sweep.resolved)} resolved${(n.sweep.failures || []).length ? `, <span class="bad">${n.sweep.failures.length} failed</span>` : ''}.</p>` : '';
-  const resolver = (i) => `<details class="resolver"><summary>Resolve…</summary><form method="post" action="/painel" class="resolver-form">
+const SEV_CLS = { critical: 'bad', error: 'bad', warning: 'warn', info: 'muted' };
+const ESTADO = { ok: ['ok', 'OK'], warn: ['warn', 'Warning'], bad: ['bad', 'Problem'], na: ['na', 'No data'] };
+
+const resolverForm = (i) => `<details class="resolver"><summary>Resolve…</summary><form method="post" action="/panel" class="resolver-form">
 <input type="hidden" name="acao" value="issue"><input type="hidden" name="id" value="${esc(i.id)}">
 <label>Outcome <select name="status"><option value="resolved">Resolved</option><option value="ignored">Ignored</option></select></label>
 <label class="nota">Note (required)<textarea name="resolution" required maxlength="1000" rows="2" placeholder="What was done, or why it can be ignored"></textarea></label>
 <button type="submit">Save</button></form></details>`;
-  // X publication fixes: every fixable X issue carries the form (the filters may hide a post's other issues).
-  const xFix = (i) => {
-    if (i.stage !== 'x' || !i.post_id || !X_FIXABLE.includes(i.kind)) return '';
-    return `<details class="resolver xfix"><summary>Fix on X…</summary><form method="post" action="/painel" class="resolver-form">
+
+// X publication fixes: every fixable X issue carries the form.
+function xFixForm(i) {
+  if (i.stage !== 'x' || !i.post_id || !X_FIXABLE.includes(i.kind)) return '';
+  return `<details class="resolver xfix"><summary>Fix on X…</summary><form method="post" action="/panel" class="resolver-form">
 <input type="hidden" name="acao" value="x"><input type="hidden" name="post_id" value="${esc(i.post_id)}">
 <label>Check <a href="https://x.com/DSBriefing" target="_blank" rel="noopener">@DSBriefing</a>, then <select name="x_action"><option value="retry">Not live: retry next round</option><option value="live">It's live (paste the link)</option><option value="skip">Skip on X</option></select></label>
 <label class="nota">Tweet link (for live)<input name="url" type="url" maxlength="300" placeholder="https://x.com/DSBriefing/status/…"></label>
 <label class="nota">Reason (for skip)<input name="reason" maxlength="500"></label>
 <button type="submit">Apply</button></form></details>`;
-  };
-  const items = list.map((i) => `<li data-sev="${esc(i.severity)}" data-stage="${esc(i.stage)}"><span class="${cls[i.severity] || ''}">${esc(i.severity)}</span> <span class="tag">${esc(i.stage)}</span> #${esc(i.id)}${i.post_id ? ` · post ${esc(i.post_id)}` : ''} — ${esc(i.summary)}${i.occurrences > 1 ? ` <span class="muted">×${esc(i.occurrences)}</span>` : ''}${i.suggested_action ? `<br><span class="muted">${esc(i.suggested_action)}</span>` : ''}${xFix(i)}${resolver(i)}</li>`).join('');
+}
+
+function itemHtml(x) {
+  const i = x.issue;
+  const marca = `<span class="${x.sev === 'bad' ? 'bad' : 'warn'}">${x.sev === 'bad' ? 'Problem' : 'Warning'}</span>`;
+  if (!i) return `<li>${marca} ${esc(x.texto)}</li>`;
+  return `<li>${marca} #${esc(i.id)}${i.post_id ? ` · post ${esc(i.post_id)}` : ''} — ${esc(i.summary)}${i.occurrences > 1 ? ` <span class="muted">×${esc(i.occurrences)}</span>` : ''}${i.suggested_action ? `<br><span class="muted">${esc(i.suggested_action)}</span>` : ''}${xFixForm(i)}${resolverForm(i)}</li>`;
+}
+
+/** An area's items, worst first; three or more of one kind fold into one expandable line. */
+function itensArea(itens) {
+  const ord = [...itens].sort((a, b) => (a.sev === b.sev ? 0 : a.sev === 'bad' ? -1 : 1));
+  const grupos = new Map();
+  for (const x of ord) {
+    const k = x.issue ? x.issue.kind : `check:${x.sev}`;
+    if (!grupos.has(k)) grupos.set(k, []);
+    grupos.get(k).push(x);
+  }
+  const out = [];
+  for (const [k, g] of grupos) {
+    if (g.length < 3 || !g[0].issue) {
+      out.push(...g.map(itemHtml));
+      continue;
+    }
+    const nBad = g.filter((x) => x.sev === 'bad').length;
+    const rotulo = k === 'channel_overdue' ? 'Behind the blog' : k.replace(/_/g, ' ');
+    out.push(`<li class="grupo"><details><summary>${esc(rotulo)} ×${g.length}${nBad ? ` <span class="bad">${nBad} problem(s)</span>` : ''}</summary><ul class="lista">${g.map(itemHtml).join('')}</ul></details></li>`);
+  }
+  return `<ul class="lista">${out.join('')}</ul>`;
+}
+
+function areasHtml(areas) {
+  return areas.map((a) => {
+    const [cls, rot] = ESTADO[a.estado] || ESTADO.na;
+    const cab = `<span class="area-cab"><span class="estado ${cls}">${rot}</span><strong class="area-nome">${esc(a.nome)}</strong><span class="resumo">${esc(a.resumo)}</span></span>`;
+    if (!a.itens.length) return `<div class="area">${cab}</div>`;
+    return `<details class="area"${a.estado === 'bad' ? ' open' : ''}><summary>${cab}</summary>${itensArea(a.itens)}</details>`;
+  }).join('\n');
+}
+
+/** All open issues (collapsed), with the severity/stage filter; the forms live in the areas above. */
+function todasIssuesHtml(r) {
+  const n = r.notion || {};
+  if (!n.ativo || !n.ok) return '';
+  const list = [...(n.issues || [])].sort((a, b) => (SEV_ORDER[a.severity] ?? 9) - (SEV_ORDER[b.severity] ?? 9));
+  const counts = {};
+  for (const i of list) counts[i.severity] = (counts[i.severity] || 0) + 1;
+  const head = ['critical', 'error', 'warning', 'info'].filter((s) => counts[s]).map((s) => `${counts[s]} ${s}${counts[s] === 1 || s === 'info' ? '' : s === 'critical' ? '' : 's'}`).join(' · ') || 'none';
+  const sw = n.sweep ? `<p class="muted">Sweep: ${esc(n.sweep.checks)} checks, ${esc(n.sweep.opened_or_seen)} opened or seen, ${esc(n.sweep.resolved)} resolved${(n.sweep.failures || []).length ? `, <span class="bad">${n.sweep.failures.length} failed</span>` : ''}.</p>` : '';
+  const items = list.map((i) => `<li data-sev="${esc(i.severity)}" data-stage="${esc(i.stage)}"><span class="${SEV_CLS[i.severity] || ''}">${esc(i.severity)}</span> <span class="tag">${esc(i.stage)}</span> #${esc(i.id)}${i.post_id ? ` · post ${esc(i.post_id)}` : ''} — ${esc(i.summary)}${i.occurrences > 1 ? ` <span class="muted">×${esc(i.occurrences)}</span>` : ''}${i.severity === 'info' ? resolverForm(i) : ''}</li>`).join('');
   const stages = [...new Set(list.map((i) => i.stage))].sort();
-  const opt = (v, label, n) => `<option value="${esc(v)}">${esc(label)}${n == null ? '' : ` (${n})`}</option>`;
-  const nStage = (st) => list.filter((i) => i.stage === st).length;
+  const opt = (v, label, c) => `<option value="${esc(v)}">${esc(label)}${c == null ? '' : ` (${c})`}</option>`;
   const filtro = list.length
     ? `<div class="filtro-issues" id="issues-filtro"><label>Severity <select data-f="sev">${opt('', 'All')}${['critical', 'error', 'warning', 'info'].filter((s) => counts[s]).map((s) => opt(s, s, counts[s])).join('')}</select></label>
-<label>Stage <select data-f="stage">${opt('', 'All')}${stages.map((st) => opt(st, st, nStage(st))).join('')}</select></label>
+<label>Stage <select data-f="stage">${opt('', 'All')}${stages.map((st) => opt(st, st, list.filter((i) => i.stage === st).length)).join('')}</select></label>
 <span class="muted" id="issues-n">${list.length} shown</span></div>`
     : '';
-  return `<section class="card" id="issues"><h2>Issues (dsb-api-stg)</h2><p>${list.length} open · ${head}</p>${sw}${list.length ? `${filtro}<ul class="lista" id="issues-lista">${items}</ul>${ISSUES_JS}` : '<p class="ok">No open issues.</p>'}</section>`;
+  return `<details class="card" id="issues"><summary><h2>All open issues</h2> <span class="muted">${list.length} in dsb-api-stg · ${head}</span></summary>${sw}${list.length ? `${filtro}<ul class="lista" id="issues-lista">${items}</ul>${ISSUES_JS}` : '<p class="ok">No open issues.</p>'}</details>`;
 }
 
 function contagensFila(r) {
   const n = r.notion || {};
-  if (!n.ativo) return '<p class="muted">Notion desligado.</p>';
-  if (n.fonte === 'api' && !n.ok) return `<p class="bad">dsb-api: ${esc(n.erro || 'error')}</p>`;
-  if (!n.ok) return `<p class="bad">Notion: ${esc(n.erro || 'erro')}</p>`;
+  if (!n.ativo) return '<p class="muted">No dsb-api source.</p>';
+  if (!n.ok) return `<p class="bad">dsb-api-stg: ${esc(n.erro || 'error')}</p>`;
   const tipos = n.aprovadosPorTipo || {};
   const tipoLinhas = Object.keys(tipos).sort().map((t) => `<li><strong>${esc(t)}</strong>: ${tipos[t]}</li>`).join('') || '<li>—</li>';
   return `<ul class="lista">
-    <li>Adicionados hoje: <strong>${n.novosHoje?.total ?? 0}</strong> (ainda Novo: ${n.novosHoje?.aindaNovo ?? 0})</li>
-    <li>Fila checada: <strong>${n.fila?.total ?? 0}</strong>${n.fila?.truncado ? ' (truncada)' : ''}</li>
-    <li>Publicados hoje: <strong>${n.publicadosHoje ?? 0}</strong></li>
-    <li>Aprovados por tipo:<ul>${tipoLinhas}</ul></li>
+    <li>Added today: <strong>${n.novosHoje?.total ?? 0}</strong> (still new: ${n.novosHoje?.aindaNovo ?? 0})</li>
+    <li>In the queue: <strong>${n.fila?.total ?? 0}</strong> (approved: ${n.fila?.aprovados ?? '—'})</li>
+    <li>Published today: <strong>${n.publicadosHoje ?? 0}</strong></li>
+    <li>Approved by type:<ul>${tipoLinhas}</ul></li>
   </ul>`;
 }
 
-function listaCapas(r) {
-  const cf = capasFaltando(r);
-  if (!cf.ok) return '<p class="muted">Sem execução.</p>';
-  if (!cf.total) return '<p class="ok">Nenhuma capa faltando.</p>';
-  const itens = (cf.itens || []).map((i) => {
-    if (i.origem === 'fila') {
-      const sev = i.severidade === 'alerta' ? ' <span class="warn">Alerta</span>' : ' <span class="bad">Problema</span>';
-      return `<li><span class="tag">fila</span> ${esc(i.topic || i.id)} — ${esc(i.motivo || 'sem capa')}${sev}</li>`;
-    }
-    return `<li><span class="tag">blog</span> ${esc(i.slug)} — ${esc(i.motivo || 'sem capa')}</li>`;
+const FIRE = {
+  done: ['ok', 'ran'], claimed: ['warn', 'running'], fired: ['warn', 'started, not claimed yet'], logged: ['muted', 'logged (no start in this environment)'],
+  missed: ['bad', 'missed'], failed: ['bad', 'could not start'], error: ['bad', 'run failed'], skipped: ['muted', 'skipped'],
+};
+
+/** Today's slots (dsb-api schedule) with their state, in time order. */
+export function agendaHojeHtml(agenda, agora = new Date()) {
+  if (!agenda) return '<p class="muted">Could not read the schedule.</p>';
+  const b = emBrasilia(agora);
+  const dia = String(new Date(`${b.data}T12:00:00Z`).getUTCDay());
+  // A burst slot runs only while burst is active (Flow tab); otherwise it is not part of today.
+  const hoje = (agenda.slots || []).filter((s) => s.mode !== 'off' && !(s.mode === 'burst' && !agenda.burstActive) && String(s.days || '').includes(dia)).sort((a, c) => String(a.time).localeCompare(String(c.time)));
+  if (!hoje.length) return '<p class="muted">No slots today.</p>';
+  const linhas = hoje.map((s) => {
+    const f = s.last_fire && s.last_fire.run_date === b.data ? s.last_fire : null;
+    let cls, txt;
+    if (f) [cls, txt] = FIRE[f.status] || ['muted', f.status];
+    else if (String(s.time) > b.hhmm) [cls, txt] = ['muted', 'upcoming'];
+    else [cls, txt] = ['warn', 'not started yet'];
+    const quem = s.starts === 'self' ? ' <span class="tag">self</span>' : '';
+    const burst = s.mode === 'burst' ? ' <span class="tag">burst</span>' : '';
+    return `<li><span class="mono">${esc(s.time)}</span><span class="ag-slot">${esc(s.label || s.slot)}${quem}${burst}</span><span class="${cls}">${esc(txt)}</span></li>`;
   }).join('');
-  return `<p>${cf.total} item(ns)${cf.truncado ? ' (lista truncada)' : ''}:</p><ul class="lista">${itens}</ul>`;
+  const modo = agenda.mode === 'log' ? '<p class="muted">Log mode: slots are recorded, nothing is started.</p>' : '';
+  return `${modo}<ul class="agenda">${linhas}</ul>`;
 }
 
-function flagsHtml(r) {
-  const f = r.flags || {};
-  return `<ul class="lista flags">
-    <li>ALERTAS: <strong>${esc(f.alertas || 'off')}</strong></li>
-    <li>ALERTA_OK_DIARIO: <strong>${esc(f.okDiario || 'off')}</strong></li>
-    ${f.fonte === 'api' ? '<li>Fonte da fila: <strong>D1 via dsb-api-stg</strong></li>' : `<li>NOTION: <strong>${esc(f.notion || 'off')}</strong></li>`}
-  </ul>`;
+// Short labels so each threshold fits one line on a phone; the full meaning stays in the title and the note.
+const ROTULO_CURTO = {
+  cover_grace_min: 'No cover: red after',
+  linkedin_warn_bdays: 'LinkedIn lag: warning',
+  linkedin_error_bdays: 'LinkedIn lag: problem',
+  x_warn_bdays: 'X lag: warning',
+  x_error_bdays: 'X lag: problem',
+};
+
+/** Thresholds card: the audit settings from dsb-api, each with its meaning and bounds. */
+export function limitesHtml(cfg) {
+  if (!cfg) return '<p class="muted">dsb-api has no audit settings yet.</p>';
+  const campos = Object.entries(cfg.meta || {}).map(([k, m]) => `<label class="limite" title="${esc(m.label)} (${esc(m.min)}–${esc(m.max)} ${esc(m.unit)})"><span class="lim-rot">${esc(ROTULO_CURTO[k] || m.label)}</span>
+<span class="lim-val"><input type="number" inputmode="numeric" name="${esc(k)}" value="${esc(cfg.settings[k])}" min="${esc(m.min)}" max="${esc(m.max)}" step="1" required><span class="lim-un">${esc(m.unit === 'business days' ? 'days' : m.unit)}</span></span></label>`).join('');
+  const mudou = cfg.changed ? `<p class="muted">Last change: ${esc(cfg.changed.key)} by ${esc(cfg.changed.updated_by)}, ${esc(fmtIsoBrt(cfg.changed.updated_at))}.</p>` : '';
+  return `<form method="post" action="/panel" class="limites"><input type="hidden" name="acao" value="settings">${campos}
+<p class="muted">Lag counts business days (Mon–Fri, Brasília) from the day after the blog article. Changes apply at the next sweep.</p>
+<button type="submit" class="btn-primario">Save thresholds</button></form>${mudou}`;
 }
 
-function alertaHtml(ultimoAlerta, r) {
-  if (ultimoAlerta && (ultimoAlerta.titulo || ultimoAlerta.sig)) {
-    const quando = ultimoAlerta.em ? fmtIsoBrt(ultimoAlerta.em) : (ultimoAlerta.data || '—');
-    const motivo = ultimoAlerta.tipo || ultimoAlerta.motivo || (/tudo certo|all clear/.test(ultimoAlerta.titulo || '') ? 'ok_diario' : 'problema');
-    const titulo = ultimoAlerta.titulo || (ultimoAlerta.sig ? String(ultimoAlerta.sig).split('|')[0] : '—');
-    return `<p><strong>${esc(titulo)}</strong></p>
-      <p class="muted">${esc(quando)} · motivo: ${esc(motivo)}${ultimoAlerta.slot ? ` · slot ${esc(ultimoAlerta.slot)}` : ''}</p>`;
-  }
-  const a = r.alerta || {};
-  if (a.enviado) {
-    return `<p class="ok">Enviado nesta execução (${esc(a.motivo || 'ok')}).</p>`;
-  }
-  return `<p class="muted">Nenhum alerta enviado ainda hoje. Última execução: ${esc(a.motivo || '—')}.</p>`;
-}
-
-function alertasHtml(r) {
-  const a = r.alertas || [];
-  if (!a.length) return '<p class="muted">Nenhum alerta na última execução.</p>';
-  return `<p class="muted">Item sem capa vira problema só depois das 08:15 de dia útil, se já estava na fila antes da rodada das 08:00.</p><ul class="lista">${a.map((x) => `<li class="warn">${esc(x)}</li>`).join('')}</ul>`;
-}
-
-function problemasHtml(r) {
-  const p = r.problemas || [];
-  if (!p.length) return '<p class="ok">Nenhum problema na última execução.</p>';
-  return `<ul class="lista">${p.map((x) => `<li class="bad">${esc(x)}</li>`).join('')}</ul>`;
+function ultimoAlertaLinha(ultimoAlerta) {
+  if (!ultimoAlerta || !(ultimoAlerta.titulo || ultimoAlerta.sig)) return 'no phone alert sent yet';
+  const titulo = ultimoAlerta.titulo || String(ultimoAlerta.sig).split('|')[0];
+  return `last phone alert: ${titulo} (${ultimoAlerta.em ? fmtIsoBrt(ultimoAlerta.em) : ultimoAlerta.data || '—'})`;
 }
 
 
@@ -389,87 +350,85 @@ function flashHtml(flash) {
   return `<section class="card flash ${flash.erro ? 'bad' : 'ok'}" role="status">${esc(flash.texto)}</section>`;
 }
 
-function renderPainelPt(ultimo, { ultimoAlerta = null, ambiente = '', flash = null, fonte = '' } = {}) {
+function renderPainelPt(ultimo, { ultimoAlerta = null, ambiente = '', flash = null, fonte = '', limites = null, agenda = null, agora = new Date(), rodarAgora = false } = {}) {
   if (!ultimo) {
     return `${cabeca('DSB Auditor', ambiente, fonte)}
-<main>${abas('auditoria')}<div class="titulo"><h1>Painel de auditoria</h1></div><section class="card"><p class="muted">Ainda não houve execução.</p></section></main>
+<main>${abas('auditoria')}<div class="titulo"><h1>Audit panel</h1></div>${flashHtml(flash)}<section class="card"><p class="muted">No run yet.</p>${rodarAgora ? rodarHtml() : ''}</section></main>
 ${RODAPE_JS}${PTR_JS}</body></html>`;
   }
-  const nAlertas = (ultimo.alertas || []).length;
-  const statusGeral = (ultimo.ok ? '<span class="pill ok">Tudo certo</span>' : `<span class="pill bad">${(ultimo.problemas || []).length} problema(s)</span>`)
-    + (nAlertas ? ` <span class="pill warn">${nAlertas} alerta(s)</span>` : '');
+  const areas = montarAreas(ultimo);
+  const nP = problemasDasAreas(areas).length;
+  const nA = alertasDasAreas(areas).length;
+  const statusGeral = (nP ? `<span class="pill bad">${nP} problem(s)</span>` : '<span class="pill ok">All good</span>') + (nA ? ` <span class="pill warn">${nA} warning(s)</span>` : '');
+  const api = ultimo.notion && ultimo.notion.fonte === 'api';
   return `${cabeca('DSB Auditor — painel', ambiente, fonte)}
 <main>
   ${abas('auditoria')}
   <div class="titulo">
-    <h1>Painel de auditoria</h1>
-    <p class="sub">Status da última checagem · horários em Brasília (BRT)</p>
+    <h1>Audit panel</h1>
+    <p class="sub">Red = problem · yellow = warning · times in BRT</p>
   </div>
   ${flashHtml(flash)}
 
   <section class="card destaque">
     <div class="row">
       <div>
-        <div class="label">Última execução</div>
+        <div class="label">Last run</div>
         <div class="valor">${esc(fmtIsoBrt(ultimo.em))}</div>
         <div class="muted">${esc(origemExecucao(ultimo.slot))}</div>
       </div>
       <div class="status">${statusGeral}</div>
     </div>
+    ${rodarAgora ? rodarHtml() : ''}
   </section>
 
-  <section class="card">
-    <h2>Checagens</h2>
-    <table>
-      <thead><tr><th>Item</th><th>Estado</th><th>Detalhe</th></tr></thead>
-      <tbody>
-        ${checagens(ultimo)}
-      </tbody>
-    </table>
+  <section class="card" id="areas">
+    <h2>Areas</h2>
+    ${areasHtml(areas)}
   </section>
 
-  <section class="card">
-    <h2>Problemas</h2>
-    ${problemasHtml(ultimo)}
-  </section>
+  ${api ? `<section class="card" id="agenda"><h2>Today's schedule</h2>${agendaHojeHtml(agenda, agora)}</section>` : ''}
 
-  <section class="card">
-    <h2>Alertas</h2>
-    ${alertasHtml(ultimo)}
-  </section>
-
-  ${issuesHtml(ultimo)}
-
-  <section class="card">
-    <h2>Capas faltando</h2>
-    ${listaCapas(ultimo)}
-  </section>
+  ${todasIssuesHtml(ultimo)}
 
   <div class="grade">
   <section class="card">
-    <h2>${ultimo.notion && ultimo.notion.fonte === 'api' ? 'Fila (D1 · STG)' : 'Fila (Notion)'}</h2>
+    <h2>Queue (D1 · STG)</h2>
     ${contagensFila(ultimo)}
-  </section>
-
-  <section class="card">
-    <h2>Flags</h2>
-    ${flagsHtml(ultimo)}
   </section>
   </div>
 
-  <section class="card">
-    <h2>Último alerta enviado</h2>
-    ${alertaHtml(ultimoAlerta, ultimo)}
-  </section>
+  ${api ? `<section class="card" id="limites"><h2>Thresholds</h2>${limitesHtml(limites)}</section>` : ''}
 
-  <footer class="muted">Somente leitura · não dispara checagens nem pushes · subrequests da última execução: ${esc(ultimo.subrequests?.usadas ?? '—')}/${esc(ultimo.subrequests?.orcamento ?? '—')}</footer>
+  <footer class="muted">${esc(ultimoAlertaLinha(ultimoAlerta))} · phone alerts ${esc((ultimo.flags && ultimo.flags.alertas) || 'off')} · subrequests of the last run: ${esc(ultimo.subrequests?.usadas ?? '—')}/${esc(ultimo.subrequests?.orcamento ?? '—')}</footer>
 </main>
 ${RODAPE_JS}${PTR_JS}
 </body>
 </html>`;
 }
 
+function rodarHtml() {
+  return `<form method="post" action="/panel" class="rodar"><input type="hidden" name="acao" value="run"><button type="submit" class="btn-sec">Run audit now</button> <span class="muted">once every 2 min</span></form>`;
+}
+
 const CSS = `
+.area{padding:.6rem 0;border-bottom:1px solid var(--bs)}.area:last-child{border-bottom:0}.area>summary{cursor:pointer;list-style:none}.area>summary::-webkit-details-marker{display:none}
+.area-cab{display:grid;grid-template-columns:4.6rem 1fr;column-gap:.5rem;align-items:baseline}.area-nome{font-weight:600}.area .resumo{grid-column:2;color:var(--muted);font-size:14px;line-height:1.4}
+details.area>summary .area-nome::after{content:"▸";margin-left:.35rem;color:var(--faint);font-size:.8em}details.area[open]>summary .area-nome::after{content:"▾"}
+.estado{font-size:.78rem;font-weight:600;white-space:nowrap}.estado.na{color:var(--faint)}
+.area>.lista{margin:.5rem 0 .2rem 5.1rem;padding-left:1rem}
+@media (max-width:640px){.area>.lista{margin-left:0}}
+.grupo>details>summary{cursor:pointer}
+#issues>summary{cursor:pointer}#issues>summary h2{display:inline}
+.agenda{list-style:none;margin:0;padding:0}.agenda li{display:flex;align-items:baseline;gap:.75rem;padding:.5rem 0;border-bottom:1px solid var(--bs);white-space:nowrap}.agenda li:last-child{border-bottom:0}
+.agenda .ag-slot{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}.agenda .mono{font-size:13px;color:var(--muted)}
+.limites{display:grid;gap:.25rem}.limites .limite{display:flex;justify-content:space-between;align-items:center;gap:.75rem;margin:0;padding:.35rem 0;border-bottom:1px solid var(--bs)}
+.lim-rot{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.lim-val{display:flex;align-items:center;gap:.4rem;white-space:nowrap}
+.lim-val input{width:4.2rem;min-height:40px;padding:6px 8px;font:inherit;font-size:16px;text-align:right;border:1px solid var(--border);border-radius:8px;background:var(--bg2);color:var(--fg)}.lim-un{width:2.6rem;color:var(--muted);font-size:14px}
+.btn-primario{width:100%;min-height:48px;margin-top:.5rem;border:0;border-radius:10px;background:var(--gold);color:#fff;font:600 16px "IBM Plex Sans",ui-sans-serif,system-ui,sans-serif;cursor:pointer}
+.btn-sec{min-height:44px;padding:0 16px;border:1px solid var(--border);border-radius:10px;background:var(--bg2);color:var(--fg);font:500 15px "IBM Plex Sans",ui-sans-serif,system-ui,sans-serif;cursor:pointer}
+.resolver-form button{min-height:40px}
+.rodar{margin-top:.8rem;display:flex;align-items:center;gap:.75rem;flex-wrap:wrap}
 :root{color-scheme:dark;--bg:#0b0e13;--bg2:#10141b;--card:#171c25;--border:#2a3140;--bs:#232a36;--fg:#eef1f6;--muted:#9aa3b2;--faint:#6b7382;--gold:#d4a054;--gold-dim:#3a2e1a;--ok:#7dcca3;--ok-dim:#173226;--bad:#e59a9a;--bad-dim:#2a1818;--warn:#e8c15a;--warn-dim:#33290f;--glow:rgba(212,160,84,.08)}
 :root[data-tema="claro"]{color-scheme:light;--bg:#f6f4ef;--bg2:#efece5;--card:#ffffff;--border:#ddd8cc;--bs:#e7e3da;--fg:#1a1f29;--muted:#545c6b;--faint:#7a8191;--gold:#9a6a1f;--gold-dim:#f4ead8;--ok:#1f7a4f;--ok-dim:#e2f3ea;--bad:#b23b3b;--bad-dim:#f8e6e6;--warn:#8a6200;--warn-dim:#fbf0cf;--glow:rgba(154,106,31,.07)}
 @media (prefers-color-scheme:light){:root:not([data-tema="escuro"]){color-scheme:light;--bg:#f6f4ef;--bg2:#efece5;--card:#ffffff;--border:#ddd8cc;--bs:#e7e3da;--fg:#1a1f29;--muted:#545c6b;--faint:#7a8191;--gold:#9a6a1f;--gold-dim:#f4ead8;--ok:#1f7a4f;--ok-dim:#e2f3ea;--bad:#b23b3b;--bad-dim:#f8e6e6;--warn:#8a6200;--warn-dim:#fbf0cf;--glow:rgba(154,106,31,.07)}}

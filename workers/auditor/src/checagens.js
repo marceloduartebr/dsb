@@ -1,8 +1,7 @@
 import { lerFrontmatter, normalizarItens, prefixoDoSlug } from '../../../src/lib/push-catalogo.mjs';
 import {
-  CAPAS_HOST, NOTION_DS, NOTION_VERSAO, REPO, SITE, TETO_CAPAS_FILA, TETO_SLUGS_BLOG,
+  CAPAS_HOST, REPO, SITE, TETO_SLUGS_BLOG,
 } from './constantes.js';
-import { inicioDoDiaBrt } from './horario.js';
 import { lerJson, lerTexto } from './rede.js';
 
 /** Capa aceita: https://covers.duarte.top/covers/<arquivo>.(jpg|jpeg|png|webp) */
@@ -169,86 +168,3 @@ export async function checarPush(env) {
   return out;
 }
 
-// ---------- Notion (atrás de NOTION=on) ----------
-
-function texto(prop) {
-  if (!prop) return '';
-  const arr = prop.title || prop.rich_text || [];
-  return arr.map((t) => t.plain_text || (t.text && t.text.content) || '').join('');
-}
-
-export function resumirPagina(p) {
-  const pr = p.properties || {};
-  return {
-    id: String(p.id || '').replace(/-/g, ''),
-    topic: texto(pr.Topic).slice(0, 160),
-    status: pr.Status && pr.Status.select ? pr.Status.select.name : null,
-    tipo: pr.Tipo && pr.Tipo.select ? pr.Tipo.select.name : null,
-    imageUrl: pr['Image URL'] ? pr['Image URL'].url : null,
-    // Quando entrou na fila (severidade de "sem capa"): Added At, senão created_time da página.
-    entrouEm: (pr['Added At'] && pr['Added At'].date && pr['Added At'].date.start) || p.created_time || null,
-    temUrn: /urn:li:/i.test(texto(pr['Publish Notes'])),
-    // Publicado só no blog (sem LinkedIn): marcador 'Somente blog' / 'somente-blog' no Publish Notes.
-    somenteBlog: /somente[\s-]+blog/i.test(texto(pr['Publish Notes'])),
-  };
-}
-
-async function consultar(rede, token, filtro, props) {
-  const qs = props.map((p) => `filter_properties[]=${encodeURIComponent(p)}`).join('&');
-  const res = await rede.pedir(`https://api.notion.com/v1/data_sources/${NOTION_DS}/query?${qs}`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}`, 'Notion-Version': NOTION_VERSAO, 'content-type': 'application/json' },
-    body: JSON.stringify({ page_size: 50, filter: filtro }),
-  });
-  if (!res.ok) return { erro: `notion_http_${res.status || 0}` };
-  const j = await lerJson(res);
-  return { paginas: (j && j.results ? j.results : []).map(resumirPagina), mais: !!(j && j.has_more) };
-}
-
-export async function checarNotion(rede, env, hoje, checarCapa) {
-  if (env.NOTION !== 'on') return { ativo: false };
-  if (!env.NOTION_TOKEN) return { ativo: true, ok: false, erro: 'sem_token' };
-  const tok = env.NOTION_TOKEN;
-  const desde = inicioDoDiaBrt(hoje);
-  const [novos, fila, publicados] = await Promise.all([
-    // Saída da curadoria de hoje, em qualquer Status (o Marcelo pode já ter aprovado/descartado).
-    consultar(rede, tok, { property: 'Added At', date: { on_or_after: desde } }, ['Topic', 'Status', 'Tipo']),
-    consultar(rede, tok, { or: [
-      { property: 'Status', select: { equals: 'Aprovado' } },
-      { property: 'Status', select: { equals: 'Novo' } },
-    ] }, ['Topic', 'Status', 'Tipo', 'Image URL', 'Added At']),
-    consultar(rede, tok, { and: [
-      { property: 'Status', select: { equals: 'Publicado' } },
-      { property: 'Published At', date: { on_or_after: desde } },
-    ] }, ['Topic', 'Status', 'Tipo', 'Publish Notes']),
-  ]);
-  const erros = [novos, fila, publicados].map((r) => r.erro).filter(Boolean);
-  if (erros.length) return { ativo: true, ok: false, erro: erros[0] };
-
-  const porTipo = {};
-  for (const p of fila.paginas) {
-    if (p.status !== 'Aprovado') continue;
-    porTipo[p.tipo || 'sem_tipo'] = (porTipo[p.tipo || 'sem_tipo'] || 0) + 1;
-  }
-  const alvo = fila.paginas.slice(0, TETO_CAPAS_FILA);
-  const semCapa = [];
-  for (const p of alvo) {
-    const r = await checarCapa(p.imageUrl, { origem: 'fila', id: p.id, topic: p.topic });
-    if (!r.ok) semCapa.push({ id: p.id, topic: p.topic, status: p.status, imageUrl: p.imageUrl, motivo: r.motivo, http: r.status, entrouEm: p.entrouEm });
-  }
-  const semUrn = publicados.paginas.filter((p) => !p.temUrn && !p.somenteBlog).map((p) => ({ id: p.id, topic: p.topic, tipo: p.tipo }));
-  return {
-    ativo: true,
-    ok: true,
-    novosHoje: {
-      total: novos.paginas.length,
-      aindaNovo: novos.paginas.filter((p) => p.status === 'Novo').length,
-      itens: novos.paginas.map((p) => ({ id: p.id, topic: p.topic, tipo: p.tipo, status: p.status })),
-    },
-    aprovadosPorTipo: porTipo,
-    fila: { total: fila.paginas.length, capasChecadas: alvo.length, truncado: fila.paginas.length > alvo.length || fila.mais },
-    semCapa,
-    publicadosHoje: publicados.paginas.length,
-    publicadosSemUrn: semUrn,
-  };
-}
