@@ -335,7 +335,7 @@ test('renderPainel: areas, last phone alert in the footer, no Notion-era cards',
     subrequests: { usadas: 20, orcamento: 45 },
   }, { rodarAgora: true, ultimoAlerta: { data: HOJE, em: '2026-11-09T18:00:00Z', titulo: 'DSB: 1 problema(s) às 15:00', tipo: 'problema', slot: 'manual' } });
   assert.match(html, /<h2>Areas<\/h2>/);
-  assert.match(html, /<span class="estado bad">Problem<\/span> <strong>Blog<\/strong>/);
+  assert.match(html, /<span class="estado bad">Problem<\/span><strong class="area-nome">Blog<\/strong>/);
   assert.match(html, /s: PT 200 \/ ES 404 \/ EN 200/);
   assert.match(html, /s: live cover /);
   assert.match(html, /last phone alert: DSB: 1 problem\(s\) at 15:00/);

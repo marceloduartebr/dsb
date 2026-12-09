@@ -98,7 +98,7 @@ function itensArea(itens) {
 function areasHtml(areas) {
   return areas.map((a) => {
     const [cls, rot] = ESTADO[a.estado] || ESTADO.na;
-    const cab = `<span class="estado ${cls}">${rot}</span> <strong>${esc(a.nome)}</strong> <span class="resumo">${esc(a.resumo)}</span>`;
+    const cab = `<span class="area-cab"><span class="estado ${cls}">${rot}</span><strong class="area-nome">${esc(a.nome)}</strong><span class="resumo">${esc(a.resumo)}</span></span>`;
     if (!a.itens.length) return `<div class="area">${cab}</div>`;
     return `<details class="area"${a.estado === 'bad' ? ' open' : ''}><summary>${cab}</summary>${itensArea(a.itens)}</details>`;
   }).join('\n');
@@ -111,7 +111,7 @@ function todasIssuesHtml(r) {
   const list = [...(n.issues || [])].sort((a, b) => (SEV_ORDER[a.severity] ?? 9) - (SEV_ORDER[b.severity] ?? 9));
   const counts = {};
   for (const i of list) counts[i.severity] = (counts[i.severity] || 0) + 1;
-  const head = ['critical', 'error', 'warning', 'info'].map((s) => `${s}: <strong>${counts[s] || 0}</strong>`).join(' · ');
+  const head = ['critical', 'error', 'warning', 'info'].filter((s) => counts[s]).map((s) => `${counts[s]} ${s}${counts[s] === 1 || s === 'info' ? '' : s === 'critical' ? '' : 's'}`).join(' · ') || 'none';
   const sw = n.sweep ? `<p class="muted">Sweep: ${esc(n.sweep.checks)} checks, ${esc(n.sweep.opened_or_seen)} opened or seen, ${esc(n.sweep.resolved)} resolved${(n.sweep.failures || []).length ? `, <span class="bad">${n.sweep.failures.length} failed</span>` : ''}.</p>` : '';
   const items = list.map((i) => `<li data-sev="${esc(i.severity)}" data-stage="${esc(i.stage)}"><span class="${SEV_CLS[i.severity] || ''}">${esc(i.severity)}</span> <span class="tag">${esc(i.stage)}</span> #${esc(i.id)}${i.post_id ? ` · post ${esc(i.post_id)}` : ''} — ${esc(i.summary)}${i.occurrences > 1 ? ` <span class="muted">×${esc(i.occurrences)}</span>` : ''}${i.severity === 'info' ? resolverForm(i) : ''}</li>`).join('');
   const stages = [...new Set(list.map((i) => i.stage))].sort();
@@ -121,7 +121,7 @@ function todasIssuesHtml(r) {
 <label>Stage <select data-f="stage">${opt('', 'All')}${stages.map((st) => opt(st, st, list.filter((i) => i.stage === st).length)).join('')}</select></label>
 <span class="muted" id="issues-n">${list.length} shown</span></div>`
     : '';
-  return `<details class="card" id="issues"><summary><h2>All open issues (dsb-api-stg)</h2> <span class="muted">${list.length} open · ${head}</span></summary>${sw}${list.length ? `${filtro}<ul class="lista" id="issues-lista">${items}</ul>${ISSUES_JS}` : '<p class="ok">No open issues.</p>'}</details>`;
+  return `<details class="card" id="issues"><summary><h2>All open issues</h2> <span class="muted">${head}</span></summary>${sw}${list.length ? `${filtro}<ul class="lista" id="issues-lista">${items}</ul>${ISSUES_JS}` : '<p class="ok">No open issues.</p>'}</details>`;
 }
 
 function contagensFila(r) {
@@ -157,23 +157,32 @@ export function agendaHojeHtml(agenda, agora = new Date()) {
     if (f) [cls, txt] = FIRE[f.status] || ['muted', f.status];
     else if (String(s.time) > b.hhmm) [cls, txt] = ['muted', 'upcoming'];
     else [cls, txt] = ['warn', 'not started yet'];
-    const quem = s.starts === 'self' ? ' <span class="tag">self-start</span>' : '';
+    const quem = s.starts === 'self' ? ' <span class="tag">self</span>' : '';
     const burst = s.mode === 'burst' ? ' <span class="tag">burst</span>' : '';
-    return `<tr><td class="mono">${esc(s.time)}</td><td>${esc(s.label || s.slot)}${quem}${burst}</td><td><span class="${cls}">${esc(txt)}</span></td></tr>`;
+    return `<li><span class="mono">${esc(s.time)}</span><span class="ag-slot">${esc(s.label || s.slot)}${quem}${burst}</span><span class="${cls}">${esc(txt)}</span></li>`;
   }).join('');
   const modo = agenda.mode === 'log' ? '<p class="muted">Log mode: slots are recorded, nothing is started.</p>' : '';
-  return `${modo}<table><thead><tr><th>Time</th><th>Slot</th><th>State</th></tr></thead><tbody>${linhas}</tbody></table>`;
+  return `${modo}<ul class="agenda">${linhas}</ul>`;
 }
+
+// Short labels so each threshold fits one line on a phone; the full meaning stays in the title and the note.
+const ROTULO_CURTO = {
+  cover_grace_min: 'No cover: red after',
+  linkedin_warn_bdays: 'LinkedIn lag: warning',
+  linkedin_error_bdays: 'LinkedIn lag: problem',
+  x_warn_bdays: 'X lag: warning',
+  x_error_bdays: 'X lag: problem',
+};
 
 /** Thresholds card: the audit settings from dsb-api, each with its meaning and bounds. */
 export function limitesHtml(cfg) {
   if (!cfg) return '<p class="muted">dsb-api has no audit settings yet.</p>';
-  const campos = Object.entries(cfg.meta || {}).map(([k, m]) => `<label class="limite"><span>${esc(m.label)}</span>
-<span><input type="number" name="${esc(k)}" value="${esc(cfg.settings[k])}" min="${esc(m.min)}" max="${esc(m.max)}" step="1" required> ${esc(m.unit)}</span></label>`).join('');
+  const campos = Object.entries(cfg.meta || {}).map(([k, m]) => `<label class="limite" title="${esc(m.label)} (${esc(m.min)}–${esc(m.max)} ${esc(m.unit)})"><span class="lim-rot">${esc(ROTULO_CURTO[k] || m.label)}</span>
+<span class="lim-val"><input type="number" inputmode="numeric" name="${esc(k)}" value="${esc(cfg.settings[k])}" min="${esc(m.min)}" max="${esc(m.max)}" step="1" required><span class="lim-un">${esc(m.unit === 'business days' ? 'days' : m.unit)}</span></span></label>`).join('');
   const mudou = cfg.changed ? `<p class="muted">Last change: ${esc(cfg.changed.key)} by ${esc(cfg.changed.updated_by)}, ${esc(fmtIsoBrt(cfg.changed.updated_at))}.</p>` : '';
   return `<form method="post" action="/panel" class="limites"><input type="hidden" name="acao" value="settings">${campos}
-<p class="muted">Business days are Mon–Fri in Brasília, counted from the day after the blog article. Changes apply at the next sweep.</p>
-<button type="submit">Save thresholds</button></form>${mudou}`;
+<p class="muted">Lag counts business days (Mon–Fri, Brasília) from the day after the blog article. Changes apply at the next sweep.</p>
+<button type="submit" class="btn-primario">Save thresholds</button></form>${mudou}`;
 }
 
 function ultimoAlertaLinha(ultimoAlerta) {
@@ -357,7 +366,7 @@ ${RODAPE_JS}${PTR_JS}</body></html>`;
   ${abas('auditoria')}
   <div class="titulo">
     <h1>Audit panel</h1>
-    <p class="sub">Red is a problem (phone alert), yellow a warning · times in Brasília (BRT)</p>
+    <p class="sub">Red = problem (pushed) · yellow = warning · BRT</p>
   </div>
   ${flashHtml(flash)}
 
@@ -399,16 +408,27 @@ ${RODAPE_JS}${PTR_JS}
 }
 
 function rodarHtml() {
-  return `<form method="post" action="/panel" class="rodar"><input type="hidden" name="acao" value="run"><button type="submit">Run audit now</button> <span class="muted">at most once every 2 min</span></form>`;
+  return `<form method="post" action="/panel" class="rodar"><input type="hidden" name="acao" value="run"><button type="submit" class="btn-sec">Run audit now</button> <span class="muted">once every 2 min</span></form>`;
 }
 
 const CSS = `
-.area{padding:.55rem 0;border-bottom:1px solid var(--bs)}.area:last-child{border-bottom:0}.area>summary{cursor:pointer;list-style-position:outside}.area .resumo{color:var(--muted)}.area>.lista{margin:.5rem 0 .2rem 1.1rem}
-.estado{display:inline-block;min-width:5.2rem;font-size:.8rem;font-weight:600}.estado.na{color:var(--faint)}
+.area{padding:.6rem 0;border-bottom:1px solid var(--bs)}.area:last-child{border-bottom:0}.area>summary{cursor:pointer;list-style:none}.area>summary::-webkit-details-marker{display:none}
+.area-cab{display:grid;grid-template-columns:4.6rem 1fr;column-gap:.5rem;align-items:baseline}.area-nome{font-weight:600}.area .resumo{grid-column:2;color:var(--muted);font-size:14px;line-height:1.4}
+details.area>summary .area-nome::after{content:"▸";margin-left:.35rem;color:var(--faint);font-size:.8em}details.area[open]>summary .area-nome::after{content:"▾"}
+.estado{font-size:.78rem;font-weight:600;white-space:nowrap}.estado.na{color:var(--faint)}
+.area>.lista{margin:.5rem 0 .2rem 5.1rem;padding-left:1rem}
+@media (max-width:640px){.area>.lista{margin-left:0}}
 .grupo>details>summary{cursor:pointer}
 #issues>summary{cursor:pointer}#issues>summary h2{display:inline}
-.limites{display:grid;gap:.6rem}.limites .limite{display:flex;justify-content:space-between;gap:1rem;align-items:center;flex-wrap:wrap;margin:0}.limite input{width:5rem}
-.rodar{margin-top:.8rem}
+.agenda{list-style:none;margin:0;padding:0}.agenda li{display:flex;align-items:baseline;gap:.75rem;padding:.5rem 0;border-bottom:1px solid var(--bs);white-space:nowrap}.agenda li:last-child{border-bottom:0}
+.agenda .ag-slot{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}.agenda .mono{font-size:13px;color:var(--muted)}
+.limites{display:grid;gap:.25rem}.limites .limite{display:flex;justify-content:space-between;align-items:center;gap:.75rem;margin:0;padding:.35rem 0;border-bottom:1px solid var(--bs)}
+.lim-rot{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.lim-val{display:flex;align-items:center;gap:.4rem;white-space:nowrap}
+.lim-val input{width:4.2rem;min-height:40px;padding:6px 8px;font:inherit;font-size:16px;text-align:right;border:1px solid var(--border);border-radius:8px;background:var(--bg2);color:var(--fg)}.lim-un{width:2.6rem;color:var(--muted);font-size:14px}
+.btn-primario{width:100%;min-height:48px;margin-top:.5rem;border:0;border-radius:10px;background:var(--gold);color:#fff;font:600 16px "IBM Plex Sans",ui-sans-serif,system-ui,sans-serif;cursor:pointer}
+.btn-sec{min-height:44px;padding:0 16px;border:1px solid var(--border);border-radius:10px;background:var(--bg2);color:var(--fg);font:500 15px "IBM Plex Sans",ui-sans-serif,system-ui,sans-serif;cursor:pointer}
+.resolver-form button{min-height:40px}
+.rodar{margin-top:.8rem;display:flex;align-items:center;gap:.75rem;flex-wrap:wrap}
 :root{color-scheme:dark;--bg:#0b0e13;--bg2:#10141b;--card:#171c25;--border:#2a3140;--bs:#232a36;--fg:#eef1f6;--muted:#9aa3b2;--faint:#6b7382;--gold:#d4a054;--gold-dim:#3a2e1a;--ok:#7dcca3;--ok-dim:#173226;--bad:#e59a9a;--bad-dim:#2a1818;--warn:#e8c15a;--warn-dim:#33290f;--glow:rgba(212,160,84,.08)}
 :root[data-tema="claro"]{color-scheme:light;--bg:#f6f4ef;--bg2:#efece5;--card:#ffffff;--border:#ddd8cc;--bs:#e7e3da;--fg:#1a1f29;--muted:#545c6b;--faint:#7a8191;--gold:#9a6a1f;--gold-dim:#f4ead8;--ok:#1f7a4f;--ok-dim:#e2f3ea;--bad:#b23b3b;--bad-dim:#f8e6e6;--warn:#8a6200;--warn-dim:#fbf0cf;--glow:rgba(154,106,31,.07)}
 @media (prefers-color-scheme:light){:root:not([data-tema="escuro"]){color-scheme:light;--bg:#f6f4ef;--bg2:#efece5;--card:#ffffff;--border:#ddd8cc;--bs:#e7e3da;--fg:#1a1f29;--muted:#545c6b;--faint:#7a8191;--gold:#9a6a1f;--gold-dim:#f4ead8;--ok:#1f7a4f;--ok-dim:#e2f3ea;--bad:#b23b3b;--bad-dim:#f8e6e6;--warn:#8a6200;--warn-dim:#fbf0cf;--glow:rgba(154,106,31,.07)}}

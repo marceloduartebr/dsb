@@ -52,10 +52,10 @@ test('queue counts, missing cover and open issues come from dsb-api after a swee
   assert.ok(calcularAlertas(r).every((a) => !a.startsWith('Covers: ')));
 
   const html = renderPainel({ ...r, em: new Date().toISOString(), ok: false, problemas: problems, alertas: [], flags: {} }, { ambiente: 'stg' });
-  assert.match(html, /All open issues \(dsb-api-stg\)/);
+  assert.match(html, /All open issues/);
   assert.match(html, /Queue \(D1 · STG\)/);
   const prod = renderPainel({ ...r, em: new Date().toISOString(), ok: false, problemas: problems, alertas: [], flags: {} });
-  assert.match(prod, /All open issues \(dsb-api\)/);
+  assert.match(prod, /All open issues/);
   assert.match(prod, /Queue \(D1\)/);
   assert.doesNotMatch(prod, /dsb-api-stg|STG/);
 });
@@ -253,7 +253,7 @@ test('areas: LinkedIn lag is one line with the count and the oldest lag; three o
   assert.equal(li.resumo, '3 posts behind the blog, oldest 3 business days (1 problem, 2 warnings)');
   assert.deepEqual(calcularProblemas(r), ['LinkedIn: LinkedIn 3 business days behind (on the blog since Mon 7 Dec): Post 3']);
   const html = renderPainel({ ...r, em: new Date().toISOString() });
-  assert.match(html, /<details class="area" open><summary><span class="estado bad">Problem<\/span> <strong>LinkedIn<\/strong>/);
+  assert.match(html, /<details class="area" open><summary><span class="area-cab"><span class="estado bad">Problem<\/span><strong class="area-nome">LinkedIn<\/strong>/);
   assert.match(html, /Behind the blog ×3 <span class="bad">1 problem\(s\)<\/span>/);
 });
 
@@ -286,7 +286,7 @@ test("today's schedule: ran, missed, running, upcoming, not started; off and oth
     slot('weekend', '09:00', { days: '06' }),
     slot('off', '10:00', { mode: 'off' })
   ] }, agora);
-  const rows = [...html.matchAll(/<tr><td class="mono">([^<]+)<\/td><td>([^<]+).*?<span class="(\w+)">([^<]+)<\/span><\/td><\/tr>/g)].map((m) => `${m[1]} ${m[2]} ${m[3]} ${m[4]}`);
+  const rows = [...html.matchAll(/<li><span class="mono">([^<]+)<\/span><span class="ag-slot">([^<]+).*?<\/span><span class="(\w+)">([^<]+)<\/span><\/li>/g)].map((m) => `${m[1]} ${m[2]} ${m[3]} ${m[4]}`);
   assert.deepEqual(rows, [
     '07:00 curation ok ran', '08:00 covers bad missed', '11:30 blog_burst warn not started yet', '11:50 x_radar warn running', '17:30 linkedin_pm muted upcoming'
   ]);
@@ -301,7 +301,10 @@ const META = {
 test('thresholds: the form shows each setting with its bounds; saving PATCHes dsb-api as the panel user', async () => {
   const html = limitesHtml({ settings: { cover_grace_min: 30, linkedin_warn_bdays: 1 }, meta: META, changed: { key: 'cover_grace_min', updated_by: 'panel:m@x', updated_at: '2026-12-09T15:00:00Z' } });
   assert.match(html, /<input type="hidden" name="acao" value="settings">/);
-  assert.match(html, /<input type="number" name="cover_grace_min" value="30" min="5" max="720" step="1" required> min/);
+  assert.match(html, /<span class="lim-rot">No cover: red after<\/span>/);
+  assert.match(html, /<input type="number" inputmode="numeric" name="cover_grace_min" value="30" min="5" max="720" step="1" required><span class="lim-un">min<\/span>/);
+  assert.match(html, /<span class="lim-un">days<\/span>/);
+  assert.match(html, /<button type="submit" class="btn-primario">Save thresholds<\/button>/);
   assert.match(html, /Last change: cover_grace_min by panel:m@x, 2026-12-09 12:00 BRT/);
 
   const seen = [];

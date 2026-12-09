@@ -135,7 +135,7 @@ test('quadrado: vira problema no alerta e linha no painel', () => {
   assert.ok(p.includes('Covers: Dark square behind the shield: Item da fila'));
   r.problemas = p;
   const html = renderPainel(r, {});
-  assert.match(html, /<span class="estado bad">Problem<\/span> <strong>Covers<\/strong>/);
+  assert.match(html, /<span class="estado bad">Problem<\/span><strong class="area-nome">Covers<\/strong>/);
   assert.match(html, /Dark square behind the shield: 2026-11-09-anpd-balanco-seis-anos/);
   // Without the key (old runs in KV): the panel does not break or show the line.
   delete r.quadrado;
