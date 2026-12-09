@@ -155,9 +155,12 @@ export async function flush(env, now = Date.now()) {
 
 // ---------------------------------------------------------------- the events
 
-/** A new issue (first occurrence) with severity error or critical. */
-export async function issuePush(db, issue, p, now) {
-  if (!issue || issue.occurrences !== 1 || !['error', 'critical'].includes(p.severity)) return;
+/**
+ * An issue that turned red (error or critical); the caller decides when (record: new or escalated; sweep: turned red
+ * in that sweep). One push per dedup key: issue:<id> by default.
+ */
+export async function issuePush(db, issue, p, now, dedupKey) {
+  if (!issue || !issue.id || !['error', 'critical'].includes(p.severity)) return;
   try {
     if (p.agent === 'scheduler' && p.job) {
       if (!(await runPushAllowed(db, p.job, 'failed'))) return;
@@ -173,7 +176,7 @@ export async function issuePush(db, issue, p, now) {
   }
   return enqueue(db, {
     kind: 'issue',
-    dedup_key: `issue:${issue.id}`,
+    dedup_key: dedupKey || `issue:${issue.id}`,
     severity: p.severity,
     title: `${p.severity === 'critical' ? 'Critical' : 'Problem'} #${issue.id} (${p.stage})`,
     body: String(p.summary || '').slice(0, 200),
