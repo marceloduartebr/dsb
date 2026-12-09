@@ -50,8 +50,10 @@ export function montarAreas(r) {
   // Covers: one line per approved post. dsb-api's missing_cover issue wins over the auditor's own finding.
   const comIssue = new Set(issues.filter((i) => i.stage === 'cover' && i.post_id != null).map((i) => String(i.post_id)));
   for (const c of apiOk ? n.semCapa || [] : []) {
-    if (c.motivo === 'sem_capa' || comIssue.has(String(c.id))) continue;
-    add('covers', 'bad', `${String(c.topic || c.id).slice(0, 80)}: cover link ${c.motivo || 'failed'}${c.http ? ` (HTTP ${c.http})` : ''}`, { postId: c.id });
+    if (comIssue.has(String(c.id))) continue;
+    // No open dsb-api cover issue (e.g. it was ignored): the auditor still reports the approved post.
+    const que = c.motivo === 'sem_capa' ? 'no cover' : `cover link ${c.motivo || 'failed'}${c.http ? ` (HTTP ${c.http})` : ''}`;
+    add('covers', 'bad', `${String(c.topic || c.id).slice(0, 80)}: ${que}`, { postId: c.id });
   }
   for (const q of (r.quadrado && r.quadrado.positivas) || []) {
     add('covers', 'bad', `Dark square behind the shield: ${q.origem === 'fila' ? String(q.topic || q.id || '').slice(0, 80) : q.slug}`);
@@ -76,7 +78,8 @@ export function montarAreas(r) {
     const lista = itens[a.id];
     const nBad = lista.filter((x) => x.sev === 'bad').length;
     const nWarn = lista.filter((x) => x.sev === 'warn').length;
-    const semDados = !apiOk && !['blog', 'push'].includes(a.id) && a.id !== 'jobs';
+    // Without dsb-api data the API areas show "No data"; Jobs keeps its red line when the read failed.
+    const semDados = !apiOk && !['blog', 'push'].includes(a.id) && !(a.id === 'jobs' && n.ativo);
     const estado = nBad ? 'bad' : nWarn ? 'warn' : semDados ? 'na' : 'ok';
     return { ...a, estado, itens: lista, resumo: resumoArea(a.id, lista, r, { nBad, nWarn, semDados }) };
   });
@@ -117,6 +120,11 @@ function resumoArea(id, lista, r, { nBad, nWarn, semDados }) {
 /** Problems (red) as "Area: text", for the header count and the phone alert. */
 export function problemasDasAreas(areas) {
   return areas.flatMap((a) => a.itens.filter((x) => x.sev === 'bad').map((x) => `${a.nome}: ${x.texto}`));
+}
+
+/** One stable key per problem (issue id, or the text of the auditor's own finding), for the alert's repeat check. */
+export function problemasChaves(areas) {
+  return areas.flatMap((a) => a.itens.filter((x) => x.sev === 'bad').map((x) => (x.issue ? `issue:${x.issue.id}` : `${a.id}:${x.texto}`)));
 }
 
 /** Warnings (yellow) as "Area: text". */

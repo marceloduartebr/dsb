@@ -332,7 +332,7 @@ test('renderPainel: areas, last phone alert in the footer, no Notion-era cards',
     notion: { ativo: true, ok: true, novosHoje: { total: 2, aindaNovo: 1 }, semCapa: [{ id: 'a', topic: 'Foo', motivo: 'ausente' }], publicadosSemUrn: [], publicadosHoje: 1, aprovadosPorTipo: { Notícia: 3 }, fila: { total: 5 } },
     alerta: { enviado: false, motivo: 'repetido' },
     subrequests: { usadas: 20, orcamento: 45 },
-  }, { ultimoAlerta: { data: HOJE, em: '2026-11-09T18:00:00Z', titulo: 'DSB: 1 problema(s) às 15:00', tipo: 'problema', slot: 'manual' } });
+  }, { rodarAgora: true, ultimoAlerta: { data: HOJE, em: '2026-11-09T18:00:00Z', titulo: 'DSB: 1 problema(s) às 15:00', tipo: 'problema', slot: 'manual' } });
   assert.match(html, /<h2>Areas<\/h2>/);
   assert.match(html, /<span class="estado bad">Problem<\/span> <strong>Blog<\/strong>/);
   assert.match(html, /s: PT 200 \/ ES 404 \/ EN 200/);

@@ -1,5 +1,5 @@
 import { toEnglish } from './i18n.js';
-import { montarAreas, problemasDasAreas, alertasDasAreas } from './areas.js';
+import { montarAreas, problemasDasAreas, alertasDasAreas, problemasChaves } from './areas.js';
 /** Problems (red): every error/critical item of the areas, as "Area: text". Pure. */
 export function calcularProblemas(r) {
   return problemasDasAreas(montarAreas(r));
@@ -31,6 +31,14 @@ export function montarAlerta(r, env = {}) {
   return null;
 }
 
+/**
+ * Same-day repeat key: the problems themselves (issue ids, other lines as text), not the alert text, because an
+ * issue's summary carries its age ("approved 45 min ago", "3 business days behind") and changes at every sweep.
+ */
+export function chavesProblemas(r) {
+  return problemasChaves(montarAreas(r)).sort().join('|');
+}
+
 function assinatura(alerta) {
   return `${alerta.titulo.replace(/ (às|at) \d\d:\d\d$/, '')}|${alerta.texto}`;
 }
@@ -46,9 +54,9 @@ export async function enviarAlertas(env, r) {
   if (!alerta) return { enviado: false, motivo: 'sem_problemas' };
   if (!env.PUSH_AGENDA || typeof env.PUSH_AGENDA.fetch !== 'function') return { enviado: false, motivo: 'sem_binding' };
   if (!env.ALERTA_TOKEN) return { enviado: false, motivo: 'sem_token' };
-  const sig = assinatura(alerta);
+  const sig = r.problemas.length ? `problems|${chavesProblemas(r)}` : assinatura(alerta);
   const kv = env.DSB_AUDITOR;
-  if (kv && r.slot !== 'manual') {
+  if (kv && r.slot !== 'manual') { // 'manual' = POST /rodar (bearer); the panel's Run now is slot 'panel' and keeps this check
     try {
       const ult = await kv.get('alerta:ultimo', 'json');
       if (ult && ult.data === r.dataBrt && ult.sig === sig) return { enviado: false, motivo: 'repetido' };

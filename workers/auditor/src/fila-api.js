@@ -190,7 +190,7 @@ export async function salvarAuditSettings(env, form, email) {
 export async function lerSchedule(env) {
   try {
     const j = await callApi(env, 'GET', '/schedule');
-    return { slots: j.slots || [], mode: j.mode || null };
+    return { slots: j.slots || [], mode: j.mode || null, burstActive: !!j.burst_active };
   } catch {
     return null;
   }

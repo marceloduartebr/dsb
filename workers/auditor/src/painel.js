@@ -26,6 +26,7 @@ function fmtIsoBrt(iso) {
 function origemExecucao(slot) {
   if (slot === 'view') return 'Ran when the panel was opened';
   if (slot === 'manual') return 'Run by hand';
+  if (slot === 'panel') return 'Run from the panel';
   return /^\d\d:\d\d$/.test(String(slot || '')) ? `Scheduled check at ${slot}` : `Slot ${slot || '—'}`;
 }
 
@@ -112,7 +113,7 @@ function todasIssuesHtml(r) {
   for (const i of list) counts[i.severity] = (counts[i.severity] || 0) + 1;
   const head = ['critical', 'error', 'warning', 'info'].map((s) => `${s}: <strong>${counts[s] || 0}</strong>`).join(' · ');
   const sw = n.sweep ? `<p class="muted">Sweep: ${esc(n.sweep.checks)} checks, ${esc(n.sweep.opened_or_seen)} opened or seen, ${esc(n.sweep.resolved)} resolved${(n.sweep.failures || []).length ? `, <span class="bad">${n.sweep.failures.length} failed</span>` : ''}.</p>` : '';
-  const items = list.map((i) => `<li data-sev="${esc(i.severity)}" data-stage="${esc(i.stage)}"><span class="${SEV_CLS[i.severity] || ''}">${esc(i.severity)}</span> <span class="tag">${esc(i.stage)}</span> #${esc(i.id)}${i.post_id ? ` · post ${esc(i.post_id)}` : ''} — ${esc(i.summary)}${i.occurrences > 1 ? ` <span class="muted">×${esc(i.occurrences)}</span>` : ''}</li>`).join('');
+  const items = list.map((i) => `<li data-sev="${esc(i.severity)}" data-stage="${esc(i.stage)}"><span class="${SEV_CLS[i.severity] || ''}">${esc(i.severity)}</span> <span class="tag">${esc(i.stage)}</span> #${esc(i.id)}${i.post_id ? ` · post ${esc(i.post_id)}` : ''} — ${esc(i.summary)}${i.occurrences > 1 ? ` <span class="muted">×${esc(i.occurrences)}</span>` : ''}${i.severity === 'info' ? resolverForm(i) : ''}</li>`).join('');
   const stages = [...new Set(list.map((i) => i.stage))].sort();
   const opt = (v, label, c) => `<option value="${esc(v)}">${esc(label)}${c == null ? '' : ` (${c})`}</option>`;
   const filtro = list.length
@@ -147,7 +148,8 @@ export function agendaHojeHtml(agenda, agora = new Date()) {
   if (!agenda) return '<p class="muted">Could not read the schedule.</p>';
   const b = emBrasilia(agora);
   const dia = String(new Date(`${b.data}T12:00:00Z`).getUTCDay());
-  const hoje = (agenda.slots || []).filter((s) => s.mode !== 'off' && String(s.days || '').includes(dia)).sort((a, c) => String(a.time).localeCompare(String(c.time)));
+  // A burst slot runs only while burst is active (Flow tab); otherwise it is not part of today.
+  const hoje = (agenda.slots || []).filter((s) => s.mode !== 'off' && !(s.mode === 'burst' && !agenda.burstActive) && String(s.days || '').includes(dia)).sort((a, c) => String(a.time).localeCompare(String(c.time)));
   if (!hoje.length) return '<p class="muted">No slots today.</p>';
   const linhas = hoje.map((s) => {
     const f = s.last_fire && s.last_fire.run_date === b.data ? s.last_fire : null;
@@ -339,10 +341,10 @@ function flashHtml(flash) {
   return `<section class="card flash ${flash.erro ? 'bad' : 'ok'}" role="status">${esc(flash.texto)}</section>`;
 }
 
-function renderPainelPt(ultimo, { ultimoAlerta = null, ambiente = '', flash = null, fonte = '', limites = null, agenda = null, agora = new Date() } = {}) {
+function renderPainelPt(ultimo, { ultimoAlerta = null, ambiente = '', flash = null, fonte = '', limites = null, agenda = null, agora = new Date(), rodarAgora = false } = {}) {
   if (!ultimo) {
     return `${cabeca('DSB Auditor', ambiente, fonte)}
-<main>${abas('auditoria')}<div class="titulo"><h1>Audit panel</h1></div>${flashHtml(flash)}<section class="card"><p class="muted">No run yet.</p>${rodarHtml()}</section></main>
+<main>${abas('auditoria')}<div class="titulo"><h1>Audit panel</h1></div>${flashHtml(flash)}<section class="card"><p class="muted">No run yet.</p>${rodarAgora ? rodarHtml() : ''}</section></main>
 ${RODAPE_JS}${PTR_JS}</body></html>`;
   }
   const areas = montarAreas(ultimo);
@@ -368,7 +370,7 @@ ${RODAPE_JS}${PTR_JS}</body></html>`;
       </div>
       <div class="status">${statusGeral}</div>
     </div>
-    ${rodarHtml()}
+    ${rodarAgora ? rodarHtml() : ''}
   </section>
 
   <section class="card" id="areas">

@@ -341,8 +341,26 @@ test('run audit now: runs once, then waits 2 min (KV); no KV means no limit', as
   let loc = decodeURIComponent(r.headers.get('Location').replace(/\+/g, ' '));
   assert.match(loc, /ok=Audit run: \d+ problem\(s\), \d+ warning\(s\)\.#areas/);
   assert.doesNotMatch(loc, /run=1/);
-  assert.equal(JSON.parse(m.get('ultimo')).slot, 'manual');
+  assert.equal(JSON.parse(m.get('ultimo')).slot, 'panel');
   r = await post();
   loc = decodeURIComponent(r.headers.get('Location').replace(/\+/g, ' '));
   assert.match(loc, /err=An audit ran less than 2 min ago; try again in \d+ s\./);
+});
+
+test('review fixes: phone alert repeat key ignores the age in summaries; ignored cover issue still shows; burst off hides burst slots; info issues can be resolved', async () => {
+  const { chavesProblemas } = await import('../src/alertas.js');
+  const base = (summary) => ({ slot: '09:15', blog: { itens: [] }, push: { ok: true }, notion: { ativo: true, ok: true, fonte: 'api', semCapa: [], novosHoje: { total: 1 }, issues: [{ id: 9, severity: 'error', stage: 'cover', kind: 'missing_cover', post_id: 5, summary }] } });
+  assert.equal(chavesProblemas(base('No cover, approved 45 min ago: A')), chavesProblemas(base('No cover, approved 2 h ago: A')));
+
+  const ignored = { slot: 'view', blog: { itens: [] }, push: { ok: true }, notion: { ativo: true, ok: true, fonte: 'api', novosHoje: { total: 1 }, issues: [], semCapa: [{ id: '42', topic: 'Post 42', motivo: 'sem_capa' }] } };
+  assert.deepEqual(calcularProblemas(ignored), ['Covers: Post 42: no cover']);
+
+  const agora = new Date('2026-12-09T16:00:00Z'); // 13:00 BRT
+  const slots = [{ slot: 'blog_burst', label: 'Blog midday', time: '12:30', days: '12345', mode: 'burst' }];
+  assert.equal(agendaHojeHtml({ slots, burstActive: false }, agora), '<p class="muted">No slots today.</p>');
+  assert.match(agendaHojeHtml({ slots, burstActive: true }, agora), /Blog midday <span class="tag">burst<\/span>/);
+
+  const html = renderPainel({ em: new Date().toISOString(), slot: 'view', blog: { itens: [] }, push: { ok: true }, notion: { ativo: true, ok: true, fonte: 'api', issues: [{ id: 77, severity: 'info', stage: 'load', summary: 'fyi' }] } });
+  assert.match(html, /#77 — fyi<details class="resolver"><summary>Resolve…/);
+  assert.doesNotMatch(html, /Run audit now/, 'no KV: no Run now button (STG runs on view)');
 });

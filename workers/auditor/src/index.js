@@ -47,7 +47,6 @@ async function iconeEstatico(request, env) {
   return new Response(request.method === 'HEAD' ? null : res.body, { status: 200, headers });
 }
 
-/** STG panel action: resolve/ignore an issue through dsb-api-stg, then back to the panel with a fresh sweep. */
 /** Run audit now: at most one manual run every 2 min (KV `manual:ultimo`); seconds left, 0 = go. No KV: no limit. */
 export const INTERVALO_MANUAL_MS = 2 * 60_000;
 async function esperaRodadaManual(kv, agora = Date.now()) {
@@ -62,6 +61,7 @@ async function esperaRodadaManual(kv, agora = Date.now()) {
   return 0;
 }
 
+/** Panel actions (resolve/ignore an issue, fix on X, thresholds, run now) through dsb-api, then back to the panel. */
 async function resolverIssue(request, env, url, authAdmin = null, deps = {}) {
   const auth = authAdmin || (await autorizarPainel(request, env));
   if (!auth.ok || (auth.via !== 'access' && auth.via !== 'admin')) return json({ ok: false, erro: auth.erro || 'nao_autorizado' }, auth.status || 401);
@@ -100,7 +100,7 @@ async function resolverIssue(request, env, url, authAdmin = null, deps = {}) {
       const espera = await esperaRodadaManual(env.DSB_AUDITOR);
       if (espera > 0) volta.searchParams.set('err', `An audit ran less than 2 min ago; try again in ${espera} s.`);
       else {
-        const r = await rodarAuditoria(env, { slot: 'manual', ...deps });
+        const r = await rodarAuditoria(env, { slot: 'panel', ...deps });
         volta.searchParams.set('ok', `Audit run: ${r.problemas.length} problem(s), ${r.alertas.length} warning(s).`);
       }
       volta.hash = 'areas';
@@ -215,7 +215,7 @@ export async function tratar(request, env, ctx, deps = {}) {
       ? { texto: String(url.searchParams.get('ok') || url.searchParams.get('err')).slice(0, 300), erro: !url.searchParams.get('ok') }
       : null;
     const [limites, agenda] = usesApi(env) ? await Promise.all([lerAuditSettings(env), lerSchedule(env)]) : [null, null];
-    return html(renderPainel(ultimo, { ultimoAlerta, ambiente: env.APP_ENV === 'stg' ? 'stg' : '', flash, fonte: usesApi(env) ? 'api' : '', limites, agenda }));
+    return html(renderPainel(ultimo, { ultimoAlerta, ambiente: env.APP_ENV === 'stg' ? 'stg' : '', flash, fonte: usesApi(env) ? 'api' : '', limites, agenda, rodarAgora: !!env.DSB_AUDITOR }));
   }
 
   if (!['/status', '/capas-faltando', '/rodar'].includes(path)) return json({ ok: false, erro: 'nao_encontrado' }, 404);
