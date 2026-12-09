@@ -347,10 +347,13 @@ test('run audit now: runs once, then waits 2 min (KV); no KV means no limit', as
   assert.match(loc, /err=An audit ran less than 2 min ago; try again in \d+ s\./);
 });
 
-test('review fixes: phone alert repeat key ignores the age in summaries; ignored cover issue still shows; burst off hides burst slots; info issues can be resolved', async () => {
-  const { chavesProblemas } = await import('../src/alertas.js');
-  const base = (summary) => ({ slot: '09:15', blog: { itens: [] }, push: { ok: true }, notion: { ativo: true, ok: true, fonte: 'api', semCapa: [], novosHoje: { total: 1 }, issues: [{ id: 9, severity: 'error', stage: 'cover', kind: 'missing_cover', post_id: 5, summary }] } });
-  assert.equal(chavesProblemas(base('No cover, approved 45 min ago: A')), chavesProblemas(base('No cover, approved 2 h ago: A')));
+test('review fixes: phone alert leaves issue problems to dsb-api; ignored cover issue still shows; burst off hides burst slots; info issues can be resolved', async () => {
+  const { montarAlerta } = await import('../src/alertas.js');
+  const withIssue = { slot: '09:15', horaBrt: '09:15', blog: { itens: [] }, push: { ok: true }, notion: { ativo: true, ok: true, fonte: 'api', semCapa: [], novosHoje: { total: 1 }, issues: [{ id: 9, severity: 'error', stage: 'cover', kind: 'missing_cover', post_id: 5, summary: 'No cover, approved 45 min ago: A' }] } };
+  withIssue.problemas = calcularProblemas(withIssue);
+  assert.equal(withIssue.problemas.length, 1, 'the panel counts it');
+  assert.equal(montarAlerta(withIssue), null, 'dsb-api pushes issue problems itself; the auditor alert does not repeat them');
+  assert.equal(montarAlerta({ ...withIssue, slot: '18:15' }, { ALERTA_OK_DIARIO: 'on' }), null, 'no all clear while a problem is open');
 
   const ignored = { slot: 'view', blog: { itens: [] }, push: { ok: true }, notion: { ativo: true, ok: true, fonte: 'api', novosHoje: { total: 1 }, issues: [], semCapa: [{ id: '42', topic: 'Post 42', motivo: 'sem_capa' }] } };
   assert.deepEqual(calcularProblemas(ignored), ['Covers: Post 42: no cover']);

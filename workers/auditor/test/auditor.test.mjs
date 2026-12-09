@@ -56,13 +56,14 @@ function fakeFetch({ capaStatus = 200, esStatus = 200, notion = null, calls = []
   };
 }
 
-test('slots: só os 6 horários em dias úteis', () => {
+test('slots: the 6 times, every day (weekends too)', () => {
   assert.equal(slotDoTick(Date.parse('2026-11-09T10:50:00Z')), '07:50');
   assert.equal(slotDoTick(Date.parse('2026-11-09T12:50:00Z')), '09:50');
   assert.equal(slotDoTick(Date.parse('2026-11-09T12:15:00Z')), '09:15');
   assert.equal(slotDoTick(Date.parse('2026-11-09T21:15:00Z')), '18:15');
   assert.equal(slotDoTick(Date.parse('2026-11-09T11:30:00Z')), null);
-  assert.equal(slotDoTick(Date.parse('2026-11-14T13:15:00Z')), null); // sábado
+  assert.equal(slotDoTick(Date.parse('2026-11-14T12:15:00Z')), '09:15'); // Saturday
+  assert.equal(slotDoTick(Date.parse('2026-11-14T13:15:00Z')), null); // Saturday, not a slot
   assert.equal(emBrasilia(Date.parse('2026-11-10T01:00:00Z')).data, '2026-11-09');
 });
 
@@ -74,7 +75,7 @@ test('capa válida só em covers.duarte.top/covers', () => {
   assert.deepEqual(urlsIdiomas('s').en, 'https://dsb.duarte.top/en/briefings/s/');
 });
 
-const R_PROB = { problemas: ['Blog: x capa http'], slot: '09:15', horaBrt: '09:15', dataBrt: HOJE, blog: { total: 1 } };
+const R_PROB = { problemas: ['Blog: x: live cover http'], slot: '09:15', horaBrt: '09:15', dataBrt: HOJE, blog: { total: 1, itens: [{ slug: 'x', paginas: { pt: 200, es: 200, en: 200 }, capa: { ok: false, motivo: 'http' } }] } };
 
 test('alertas off por padrão: não chama o binding mesmo com problemas', async () => {
   let chamou = false;

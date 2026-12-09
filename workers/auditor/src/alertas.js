@@ -1,5 +1,5 @@
 import { toEnglish } from './i18n.js';
-import { montarAreas, problemasDasAreas, alertasDasAreas, problemasChaves } from './areas.js';
+import { montarAreas, problemasDasAreas, alertasDasAreas, problemasProprios } from './areas.js';
 /** Problems (red): every error/critical item of the areas, as "Area: text". Pure. */
 export function calcularProblemas(r) {
   return problemasDasAreas(montarAreas(r));
@@ -17,26 +17,20 @@ function problemaEn(p) {
 }
 
 export function montarAlerta(r, env = {}) {
-  const n = r.problemas.length;
+  // Own findings only: dsb-api pushes its red issues itself when they turn red.
+  const proprios = problemasProprios(montarAreas(r));
+  const n = proprios.length;
   if (n > 0) {
-    const linhas = r.problemas.slice(0, 4).map((p) => `• ${problemaEn(p)}`);
+    const linhas = proprios.slice(0, 4).map((p) => `• ${problemaEn(p)}`);
     if (n > 4) linhas.push(`• +${n - 4} more`);
     return { titulo: `DSB: ${n} problem(s) at ${r.horaBrt}`, texto: linhas.join('\n').slice(0, 400) };
   }
-  if (r.slot === '18:15' && env.ALERTA_OK_DIARIO === 'on') {
+  if (r.slot === '18:15' && env.ALERTA_OK_DIARIO === 'on' && !(r.problemas || []).length) {
     const pub = r.blog ? r.blog.total : 0;
     const na = (r.alertas || []).length;
     return { titulo: 'DSB: all clear today', texto: `${pub} briefing(s) on the blog; covers and pages OK.${na ? ` ${na} warning(s) open in Audit.` : ''}` };
   }
   return null;
-}
-
-/**
- * Same-day repeat key: the problems themselves (issue ids, other lines as text), not the alert text, because an
- * issue's summary carries its age ("approved 45 min ago", "3 business days behind") and changes at every sweep.
- */
-export function chavesProblemas(r) {
-  return problemasChaves(montarAreas(r)).sort().join('|');
 }
 
 function assinatura(alerta) {
@@ -54,7 +48,7 @@ export async function enviarAlertas(env, r) {
   if (!alerta) return { enviado: false, motivo: 'sem_problemas' };
   if (!env.PUSH_AGENDA || typeof env.PUSH_AGENDA.fetch !== 'function') return { enviado: false, motivo: 'sem_binding' };
   if (!env.ALERTA_TOKEN) return { enviado: false, motivo: 'sem_token' };
-  const sig = r.problemas.length ? `problems|${chavesProblemas(r)}` : assinatura(alerta);
+  const sig = assinatura(alerta); // own findings only: no ages in the text, so it is a stable repeat key
   const kv = env.DSB_AUDITOR;
   if (kv && r.slot !== 'manual') { // 'manual' = POST /rodar (bearer); the panel's Run now is slot 'panel' and keeps this check
     try {

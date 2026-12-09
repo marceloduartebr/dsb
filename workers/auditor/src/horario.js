@@ -12,10 +12,9 @@ export function emBrasilia(instante) {
   };
 }
 
-/** Slot de auditoria do tick do cron, ou null se o tick não é um dos horários (sai sem rede). */
+/** Audit slot of a cron tick, or null when the tick is not one of the times (exits without network). Every day. */
 export function slotDoTick(scheduledTime) {
   const b = emBrasilia(scheduledTime);
-  if (b.diaSemana === 0 || b.diaSemana === 6) return null;
   return SLOTS_BRT.includes(b.hhmm) ? b.hhmm : null;
 }
 

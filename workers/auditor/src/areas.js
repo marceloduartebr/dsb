@@ -122,9 +122,12 @@ export function problemasDasAreas(areas) {
   return areas.flatMap((a) => a.itens.filter((x) => x.sev === 'bad').map((x) => `${a.nome}: ${x.texto}`));
 }
 
-/** One stable key per problem (issue id, or the text of the auditor's own finding), for the alert's repeat check. */
-export function problemasChaves(areas) {
-  return areas.flatMap((a) => a.itens.filter((x) => x.sev === 'bad').map((x) => (x.issue ? `issue:${x.issue.id}` : `${a.id}:${x.texto}`)));
+/**
+ * Problems the auditor's phone alert sends: its own findings only. Issue-backed problems are pushed by dsb-api
+ * itself the moment they turn red (Marcelo, 2026-12-09), so the alert never repeats them.
+ */
+export function problemasProprios(areas) {
+  return areas.flatMap((a) => a.itens.filter((x) => x.sev === 'bad' && !x.issue).map((x) => `${a.nome}: ${x.texto}`));
 }
 
 /** Warnings (yellow) as "Area: text". */
