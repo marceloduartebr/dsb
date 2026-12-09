@@ -41,8 +41,8 @@ export function montarAreas(r) {
   if (blog.ok === false && blog.erro) add('blog', 'bad', `Catalog unavailable (${blog.status ?? blog.erro})`, { chave: 'blog:catalog' });
   for (const i of blog.itens || []) {
     const pg = i.paginas || {};
-    if (pg.pt !== 200 || pg.es !== 200 || pg.en !== 200) add('blog', 'bad', `${i.slug}: PT ${pg.pt} / ES ${pg.es} / EN ${pg.en}`);
-    if (i.capa && !i.capa.ok) add('blog', 'bad', `${i.slug}: live cover ${i.capa.motivo || 'failed'}`);
+    if (pg.pt !== 200 || pg.es !== 200 || pg.en !== 200) add('blog', 'bad', `${i.slug}: PT ${pg.pt} / ES ${pg.es} / EN ${pg.en}`, { chave: `blog:${i.slug}:pages` });
+    if (i.capa && !i.capa.ok) add('blog', 'bad', `${i.slug}: live cover ${i.capa.motivo || 'failed'}`, { chave: `blog:${i.slug}:cover` });
   }
   const gh = r.github || {};
   if (gh.ok === false) add('blog', 'warn', `Could not read the blog commits: ${gh.erro || 'failed'}`);
@@ -53,7 +53,7 @@ export function montarAreas(r) {
     if (comIssue.has(String(c.id))) continue;
     // No open dsb-api cover issue (e.g. it was ignored): the auditor still reports the approved post.
     const que = c.motivo === 'sem_capa' ? 'no cover' : `cover link ${c.motivo || 'failed'}${c.http ? ` (HTTP ${c.http})` : ''}`;
-    add('covers', 'bad', `${String(c.topic || c.id).slice(0, 80)}: ${que}`, { postId: c.id });
+    add('covers', 'bad', `${String(c.topic || c.id).slice(0, 80)}: ${que}`, { postId: c.id, chave: `covers:${c.id}` });
   }
   for (const q of (r.quadrado && r.quadrado.positivas) || []) {
     add('covers', 'bad', `Dark square behind the shield: ${q.origem === 'fila' ? String(q.topic || q.id || '').slice(0, 80) : q.slug}`);
@@ -62,7 +62,7 @@ export function montarAreas(r) {
   // Push: dsb-push health and the blog's push-event Action.
   if (r.push && !r.push.ok) add('push', 'bad', 'dsb-push /health failed');
   const pe = gh.pushEvento;
-  if (pe && pe.conclusao === 'failure') add('push', 'bad', `Push-event Action failed (${pe.sha})`);
+  if (pe && pe.conclusao === 'failure') add('push', 'bad', `Push-event Action failed (${pe.sha})`, { chave: 'push:event' });
 
   // Curation: nothing added by the first check of the day.
   if (apiOk && r.slot === '07:50' && n.novosHoje && n.novosHoje.total === 0) add('curation', 'bad', 'Nothing added today by 07:50');

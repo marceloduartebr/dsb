@@ -121,7 +121,7 @@ function todasIssuesHtml(r) {
 <label>Stage <select data-f="stage">${opt('', 'All')}${stages.map((st) => opt(st, st, list.filter((i) => i.stage === st).length)).join('')}</select></label>
 <span class="muted" id="issues-n">${list.length} shown</span></div>`
     : '';
-  return `<details class="card" id="issues"><summary><h2>All open issues</h2> <span class="muted">${head}</span></summary>${sw}${list.length ? `${filtro}<ul class="lista" id="issues-lista">${items}</ul>${ISSUES_JS}` : '<p class="ok">No open issues.</p>'}</details>`;
+  return `<details class="card" id="issues"><summary><h2>All open issues</h2> <span class="muted">${list.length} in dsb-api-stg · ${head}</span></summary>${sw}${list.length ? `${filtro}<ul class="lista" id="issues-lista">${items}</ul>${ISSUES_JS}` : '<p class="ok">No open issues.</p>'}</details>`;
 }
 
 function contagensFila(r) {
@@ -366,7 +366,7 @@ ${RODAPE_JS}${PTR_JS}</body></html>`;
   ${abas('auditoria')}
   <div class="titulo">
     <h1>Audit panel</h1>
-    <p class="sub">Red = problem (pushed) · yellow = warning · BRT</p>
+    <p class="sub">Red = problem · yellow = warning · times in BRT</p>
   </div>
   ${flashHtml(flash)}
 

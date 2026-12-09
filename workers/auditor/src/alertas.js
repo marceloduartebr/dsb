@@ -44,12 +44,12 @@ function assinatura(alerta) {
  */
 export async function enviarAlertas(env, r) {
   const alerta = montarAlerta(r, env);
-  if (env.ALERTAS !== 'on') return { enviado: false, motivo: 'alertas_off', problemas: r.problemas.length };
+  if (env.ALERTAS !== 'on') return { enviado: false, motivo: 'alertas_off', problemas: (r.problemas || []).length };
   if (!alerta) return { enviado: false, motivo: (r.problemas || []).length ? 'so_issues' : 'sem_problemas' }; // so_issues: dsb-api pushes those
   if (!env.PUSH_AGENDA || typeof env.PUSH_AGENDA.fetch !== 'function') return { enviado: false, motivo: 'sem_binding' };
   if (!env.ALERTA_TOKEN) return { enviado: false, motivo: 'sem_token' };
   // Repeat key: the own findings themselves (fixed keys where the text carries a changing error message).
-  const sig = r.problemas.length ? `own|${chavesProprias(montarAreas(r)).sort().join('|')}` : assinatura(alerta);
+  const sig = (r.problemas || []).length ? `own|${chavesProprias(montarAreas(r)).sort().join('|')}` : assinatura(alerta);
   const kv = env.DSB_AUDITOR;
   if (kv && r.slot !== 'manual') { // 'manual' = POST /rodar (bearer); the panel's Run now is slot 'panel' and keeps this check
     try {
@@ -76,6 +76,6 @@ export async function enviarAlertas(env, r) {
     j = null;
   }
   const enviado = !!(res.ok && j && j.enviados > 0);
-  if (enviado && kv) await kv.put('alerta:ultimo', JSON.stringify({ data: r.dataBrt, sig, em: r.em, slot: r.slot, titulo: alerta.titulo, tipo: r.problemas.length ? 'problema' : 'ok_diario' }));
+  if (enviado && kv) await kv.put('alerta:ultimo', JSON.stringify({ data: r.dataBrt, sig, em: r.em, slot: r.slot, titulo: alerta.titulo, tipo: (r.problemas || []).length ? 'problema' : 'ok_diario' }));
   return { enviado, http: res.status, enviados: j ? j.enviados ?? 0 : 0, destinos: j && Array.isArray(j.destinos) ? j.destinos : [] };
 }
