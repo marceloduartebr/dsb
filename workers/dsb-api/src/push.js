@@ -155,9 +155,12 @@ export async function flush(env, now = Date.now()) {
 
 // ---------------------------------------------------------------- the events
 
-/** A new issue (first occurrence) with severity error or critical. */
+/**
+ * An issue that is red (error or critical): pushed once per issue (dedup key issue:<id>), whether it opened red or
+ * escalated from a warning on a later report.
+ */
 export async function issuePush(db, issue, p, now) {
-  if (!issue || issue.occurrences !== 1 || !['error', 'critical'].includes(p.severity)) return;
+  if (!issue || !issue.id || !['error', 'critical'].includes(p.severity)) return;
   try {
     if (p.agent === 'scheduler' && p.job) {
       if (!(await runPushAllowed(db, p.job, 'failed'))) return;

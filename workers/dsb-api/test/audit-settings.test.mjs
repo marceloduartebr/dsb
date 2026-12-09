@@ -148,3 +148,15 @@ test('a health issue pushes once when it turns red (new error or escalated warni
   await call('POST', '/sweep', {});
   assert.equal(pushes().length, 1, 'issues push setting off: no push');
 });
+
+test('an agent-reported issue that escalates from warning to error pushes once', async () => {
+  const { call, env } = setup();
+  const pushes = () => env.DB._db.prepare("SELECT dedup_key FROM push_outbox WHERE kind = 'issue'").all();
+  const rep = (severity) => call('POST', '/issues', { fingerprint: 'agent:test:1', kind: 'probe', severity, stage: 'linkedin', summary: `probe ${severity}` });
+  assert.equal((await rep('warning')).status, 201);
+  assert.equal(pushes().length, 0);
+  await rep('error');
+  assert.equal(pushes().length, 1, 'escalation pushes');
+  await rep('error');
+  assert.equal(pushes().length, 1, 'no repeat');
+});

@@ -1,5 +1,5 @@
 import { ApiError, nowIso, nz } from './http.js';
-import { issuePush } from './push.js';
+import { issuePush, pushSettings } from './push.js';
 
 const SEVERITIES = ['info', 'warning', 'error', 'critical'];
 const STAGES = ['curation', 'review', 'cover', 'approval', 'blog', 'linkedin', 'x', 'job', 'load', 'api'];
@@ -192,9 +192,6 @@ export async function sweep(db) {
       continue;
     }
     try {
-      const RED = `SELECT id, kind, severity, stage, summary, fingerprint FROM issues
-                   WHERE source = 'health' AND check_name = ?1 AND status IN ${OPEN} AND severity IN ('error', 'critical')`;
-      const redBefore = new Set((((await db.prepare(RED).bind(c.name).all()).results) || []).map((r) => r.id));
       const ins = await db
         .prepare(
           `INSERT INTO issues (fingerprint, source, check_name, kind, severity, stage, post_id, publication_id,
@@ -217,17 +214,33 @@ export async function sweep(db) {
         )
         .bind(c.name, started)
         .run();
-      // Push each health issue once, when it turns red (new as error, or a warning that escalated), any day
-      // (Marcelo, 2026-12-09). Same rules as agent reports: issues push setting, quiet hours, one push per issue.
-      for (const r of ((await db.prepare(RED).bind(c.name).all()).results) || []) {
-        if (!redBefore.has(r.id)) await issuePush(db, { id: r.id, occurrences: 1 }, r);
-      }
       out.checks++;
       out.opened_or_seen += (ins.meta && ins.meta.changes) || 0;
       out.resolved += (fix.meta && fix.meta.changes) || 0;
     } catch (e) {
       out.failures.push({ check: c.name, error: String((e && e.message) || e).slice(0, 200) });
     }
+  }
+  // Push each open red health issue once (new as error, or a warning that escalated), any day (Marcelo,
+  // 2026-12-09). One query finds the red ones never queued; the outbox's dedup key keeps it to one push per issue.
+  try {
+    // With the issues push off only critical ones go (as in issuePush); a failed scheduled run is pushed by its
+    // fire (run_failed), so those are left out here. Both keep the per-sweep D1 query count small.
+    const issuesOn = (await pushSettings(db)).issues !== 'off';
+    const red = (await db
+      .prepare(
+        `SELECT i.id, i.kind, i.severity, i.stage, i.summary, i.fingerprint FROM issues i
+         WHERE i.source = 'health' AND i.status IN ${OPEN} AND i.severity IN (${issuesOn ? "'error', " : ''}'critical')
+           AND NOT EXISTS (SELECT 1 FROM push_outbox o WHERE o.dedup_key = 'issue:' || i.id)
+           AND NOT (i.kind = 'job_failed' AND EXISTS (SELECT 1 FROM schedule_fires f
+                    WHERE f.job_run_id = CAST(substr(i.fingerprint, instr(i.fingerprint, ':') + 1) AS INTEGER)))
+         ORDER BY i.id LIMIT 5`
+      )
+      .all()).results || [];
+    for (const r of red) await issuePush(db, { id: r.id, occurrences: 1 }, r);
+    out.pushed = red.length;
+  } catch (e) {
+    out.failures.push({ check: 'push', error: String((e && e.message) || e).slice(0, 200) });
   }
   return out;
 }

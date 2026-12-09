@@ -46,8 +46,10 @@ test('queue counts, missing cover and open issues come from dsb-api after a swee
 
   const r = { notion: { ...n, semCapa: n.semCapa.map((c) => ({ ...c, severidade: 'problema' })) }, slot: 'view' };
   const problems = calcularProblemas(r);
-  assert.ok(problems.some((p) => /^Issue #\d+ \(cover\): Approved without a cover/.test(p)), problems.join(' | '));
-  assert.deepEqual(calcularAlertas(r), ['1 open warning issue(s) in dsb-api']);
+  // dsb-api 0016: a cover missing within the grace period after approval is a warning, not a problem.
+  assert.ok(!problems.some((p) => /\(cover\)/.test(p)), problems.join(' | '));
+  assert.equal(n.issues.find((i) => i.kind === 'missing_cover').severity, 'warning');
+  assert.deepEqual(calcularAlertas(r), ['2 open warning issue(s) in dsb-api']);
 
   const html = renderPainel({ ...r, em: new Date().toISOString(), ok: false, problemas: problems, alertas: [], flags: {} }, { ambiente: 'stg' });
   assert.match(html, /Issues \(dsb-api-stg\)/);
