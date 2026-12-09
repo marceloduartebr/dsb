@@ -10,6 +10,7 @@ import { startJob, finishJob } from './jobs.js';
 import { listCompetitors } from './competitors.js';
 import { getPlan, savePlan, planRound, planUpcoming, staleList, readPlan, publishNow } from './plan.js';
 import { listSchedule, saveSlot, runNow, claimRun, tick, linkJob, closeFireOfJob } from './schedule.js';
+import { getAuditSettings, saveAuditSettings } from './audit-settings.js';
 import { flush, goingStalePush, getPushSettings, savePushSettings } from './push.js';
 import { weirWebhook, listInbox } from './xinbox.js';
 import { actOnX, followUp, ownHandle } from './xself.js';
@@ -54,6 +55,8 @@ import { actOnX, followUp, ownHandle } from './xself.js';
  *  POST  /jobs/:id/finish                  same as PATCH /jobs/:id
  *  GET   /push/settings                    push settings: per job all|success|failed|off, other events on|off
  *  PATCH /push/settings                    {settings: {key: value}} DSB Admin only
+ *  GET   /audit/settings                   audit thresholds (cover grace, LinkedIn/X lag in business days) with bounds
+ *  PATCH /audit/settings                   {settings: {key: number}} DSB Admin only (internal token)
  *  GET   /schedule                         slots, last fires, change log, mode (log | live)
  *  PATCH /schedule/:slot                   {time, days, mode} DSB Admin only
  *  POST  /schedule/run                     {slot} DSB Admin only: Run now
@@ -219,6 +222,10 @@ async function dispatch({ route, db, url, body, id, session, env, parts }) {
       return { body: await getPushSettings(db) };
     case 'PATCH /push/settings':
       return { body: await savePushSettings(db, body, session) };
+    case 'GET /audit/settings':
+      return { body: await getAuditSettings(db) };
+    case 'PATCH /audit/settings':
+      return { body: await saveAuditSettings(db, body, session) };
     case 'GET /schedule':
       return { body: await listSchedule(db, env) };
     case 'POST /schedule/run':
