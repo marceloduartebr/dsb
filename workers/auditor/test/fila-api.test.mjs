@@ -44,17 +44,18 @@ test('queue counts, missing cover and open issues come from dsb-api after a swee
   const kinds = n.issues.map((i) => i.kind).sort();
   assert.deepEqual(kinds, ['missing_cover', 'rejected_subject_already_covered']);
 
-  const r = { notion: { ...n, semCapa: n.semCapa.map((c) => ({ ...c, severidade: 'problema' })) }, slot: 'view' };
+  const r = { notion: n, slot: 'view' };
   const problems = calcularProblemas(r);
-  assert.ok(problems.some((p) => /^Issue #\d+ \(cover\): Approved without a cover/.test(p)), problems.join(' | '));
-  assert.deepEqual(calcularAlertas(r), ['1 open warning issue(s) in dsb-api']);
+  // One cover line: the dsb-api issue; the auditor's own "no cover" finding for the same post is not repeated.
+  assert.equal(problems.filter((p) => p.startsWith('Covers: ')).length, 1, problems.join(' | '));
+  assert.ok(problems.some((p) => /^Covers: .*Leak A/.test(p)), problems.join(' | '));
+  assert.ok(calcularAlertas(r).every((a) => !a.startsWith('Covers: ')));
 
   const html = renderPainel({ ...r, em: new Date().toISOString(), ok: false, problemas: problems, alertas: [], flags: {} }, { ambiente: 'stg' });
-  assert.match(html, /Issues \(dsb-api-stg\)/);
-  assert.match(html, /D1 queue \(dsb-api-stg\)/);
+  assert.match(html, /All open issues \(dsb-api-stg\)/);
   assert.match(html, /Queue \(D1 · STG\)/);
   const prod = renderPainel({ ...r, em: new Date().toISOString(), ok: false, problemas: problems, alertas: [], flags: {} });
-  assert.match(prod, /Issues \(dsb-api\)/);
+  assert.match(prod, /All open issues \(dsb-api\)/);
   assert.match(prod, /Queue \(D1\)/);
   assert.doesNotMatch(prod, /dsb-api-stg|STG/);
 });
@@ -84,15 +85,15 @@ test('Panel: English interface (content kept) and an issue filter, on STG and in
     blog: { total: 1, itens: [{ slug: '2026-11-16-x', paginas: { pt: 200, es: 404, en: 200 }, capa: { ok: false, motivo: 'http_404' } }] },
     github: { ok: true, commits: [1] }, push: { ok: true },
     notion: { ativo: true, ok: true, fonte: 'api', novosHoje: { total: 2, aindaNovo: 1 }, aprovadosPorTipo: {}, fila: { total: 3 },
-      semCapa: [{ id: '3', topic: 'Vazamento na Prefeitura', motivo: 'sem capa', severidade: 'alerta' }], publicadosHoje: 1, publicadosSemUrn: [],
+      semCapa: [{ id: '3', topic: 'Vazamento na Prefeitura', motivo: 'http_404' }], publicadosHoje: 1,
       issues: [{ id: 7, severity: 'error', stage: 'cover', summary: 'Approved without a cover' }, { id: 8, severity: 'warning', stage: 'load', summary: 'Slug repeated' }] }
   };
   r.problemas = calcularProblemas(r);
   r.alertas = calcularAlertas(r);
   const en = renderPainel(r, { ambiente: 'stg' });
-  for (const s of ['<h1>Audit panel</h1>', '<h2>Checks</h2>', '<h2>Problems</h2>', '<h2>Missing covers</h2>', '2 added today', '1 still new', 'Queue: no cover (waiting for the cover round)', '<html lang="en">'])
+  for (const s of ['<h1>Audit panel</h1>', '<h2>Areas</h2>', '2 added today (1 still new)', 'Vazamento na Prefeitura: cover link http_404', '<html lang="en">'])
     assert.ok(en.includes(s), s);
-  for (const s of ['Painel de auditoria', 'Checagens', 'adicionados hoje', 'Nenhum', 'última execução']) assert.ok(!en.includes(s), s);
+  for (const s of ['Painel de auditoria', 'Checagens', 'adicionados hoje', 'Nenhum', 'última execução', '<h2>Checks</h2>', '<h2>Problems</h2>', 'Missing covers']) assert.ok(!en.includes(s), s);
   assert.ok(en.includes('Vazamento na Prefeitura'), 'content stays as written');
   assert.match(en, /<select data-f="sev">.*<option value="error">error \(1\)<\/option>/s);
   assert.match(en, /<select data-f="stage">.*<option value="cover">cover \(1\)<\/option>.*<option value="load">load \(1\)<\/option>/s);
@@ -147,7 +148,7 @@ test('STG panel: issues get a resolve form; POST resolves with a note as the Acc
 
     r = await post({ acao: 'issue', id, status: 'resolved', resolution: 'Test rejection from the STG walkthrough' });
     assert.equal(r.status, 303);
-    assert.match(decodeURIComponent(r.headers.get('Location').replace(/\+/g, ' ')), /\/panel\?run=1&ok=Issue #\d+ resolved with your note\.#issues/);
+    assert.match(decodeURIComponent(r.headers.get('Location').replace(/\+/g, ' ')), /\/panel\?run=1&ok=Issue #\d+ resolved with your note\.#areas/);
     const done = (await call('GET', `/issues?status=resolved`)).items.find((i) => i.id === id);
     assert.equal(done.resolution, 'Test rejection from the STG walkthrough');
     assert.equal(done.resolved_by, 'panel:marcelo@example.com');
@@ -235,4 +236,113 @@ test('Panel: an X issue gets one "Fix on X" form per post; the action goes to th
   assert.deepEqual(seen[3][2], { action: 'live', url: 'https://x.com/DSBriefing/status/1' });
   await assert.rejects(actOnXPublication(env, '232', 'delete', {}, 'm'), /pick live, retry or skip/);
   await assert.rejects(actOnXPublication(env, 'x', 'retry', {}, 'm'), /invalid post id/);
+});
+
+// --- Audit revamp (2026-12-09): areas, lag grouping, today's schedule, thresholds, run now ---
+import { montarAreas, diasAtras } from '../src/areas.js';
+import { agendaHojeHtml, limitesHtml } from '../src/painel.js';
+
+const lag = (id, d, sev) => ({ id, severity: sev, stage: 'linkedin', kind: 'channel_overdue', post_id: id, summary: `LinkedIn ${d} business day${d === 1 ? '' : 's'} behind (on the blog since Mon 7 Dec): Post ${id}` });
+
+test('areas: LinkedIn lag is one line with the count and the oldest lag; three or more fold into one group', () => {
+  assert.equal(diasAtras('LinkedIn 3 business days behind (x)'), 3);
+  assert.equal(diasAtras('LinkedIn 1 business day behind (x)'), 1);
+  const r = { slot: 'view', blog: { itens: [] }, push: { ok: true }, notion: { ativo: true, ok: true, fonte: 'api', semCapa: [], novosHoje: { total: 0 }, issues: [lag(1, 1, 'warning'), lag(2, 2, 'warning'), lag(3, 3, 'error')] } };
+  const li = montarAreas(r).find((a) => a.id === 'linkedin');
+  assert.equal(li.estado, 'bad');
+  assert.equal(li.resumo, '3 posts behind the blog, oldest 3 business days (1 problem, 2 warnings)');
+  assert.deepEqual(calcularProblemas(r), ['LinkedIn: LinkedIn 3 business days behind (on the blog since Mon 7 Dec): Post 3']);
+  const html = renderPainel({ ...r, em: new Date().toISOString() });
+  assert.match(html, /<details class="area" open><summary><span class="estado bad">Problem<\/span> <strong>LinkedIn<\/strong>/);
+  assert.match(html, /Behind the blog ×3 <span class="bad">1 problem\(s\)<\/span>/);
+});
+
+test('areas: covers only for approved posts; a dark square and a broken link are problems, no cover is dsb-api only', () => {
+  const r = { slot: 'view', blog: { itens: [] }, push: { ok: true }, quadrado: { ativo: true, checadas: 4, positivas: [{ origem: 'fila', topic: 'Square' }] },
+    notion: { ativo: true, ok: true, fonte: 'api', fila: { capasChecadas: 4 }, novosHoje: { total: 1 },
+      semCapa: [{ id: '5', topic: 'No cover yet', motivo: 'sem_capa' }, { id: '6', topic: 'Broken', motivo: 'http_404', http: 404 }],
+      issues: [{ id: 9, severity: 'warning', stage: 'cover', kind: 'missing_cover', post_id: 5, summary: 'No cover, approved 10 min ago: No cover yet' }] } };
+  const c = montarAreas(r).find((a) => a.id === 'covers');
+  assert.deepEqual(c.itens.map((x) => [x.sev, x.texto]), [
+    ['bad', 'Broken: cover link http_404 (HTTP 404)'],
+    ['bad', 'Dark square behind the shield: Square'],
+    ['warn', 'No cover, approved 10 min ago: No cover yet']
+  ]);
+  const ok = montarAreas({ ...r, quadrado: { ativo: true, checadas: 4, positivas: [] }, notion: { ...r.notion, semCapa: [], issues: [] } }).find((a) => a.id === 'covers');
+  assert.equal(ok.estado, 'ok');
+  assert.equal(ok.resumo, 'Every approved post has a cover · 4 covers checked · 4 checked for the dark square');
+});
+
+test("today's schedule: ran, missed, running, upcoming, not started; off and other days left out", () => {
+  const agora = new Date('2026-12-09T15:00:00Z'); // Wed 12:00 BRT
+  const slot = (slot, time, extra = {}) => ({ slot, label: slot, time, days: '12345', mode: 'on', starts: 'api', ...extra });
+  const fire = (status, run_date = '2026-12-09') => ({ status, run_date });
+  const html = agendaHojeHtml({ mode: 'live', slots: [
+    slot('curation', '07:00', { last_fire: fire('done') }),
+    slot('covers', '08:00', { last_fire: fire('missed') }),
+    slot('x_radar', '11:50', { last_fire: fire('claimed') }),
+    slot('blog_burst', '11:30', { last_fire: fire('done', '2026-12-08') }),
+    slot('linkedin_pm', '17:30'),
+    slot('weekend', '09:00', { days: '06' }),
+    slot('off', '10:00', { mode: 'off' })
+  ] }, agora);
+  const rows = [...html.matchAll(/<tr><td class="mono">([^<]+)<\/td><td>([^<]+).*?<span class="(\w+)">([^<]+)<\/span><\/td><\/tr>/g)].map((m) => `${m[1]} ${m[2]} ${m[3]} ${m[4]}`);
+  assert.deepEqual(rows, [
+    '07:00 curation ok ran', '08:00 covers bad missed', '11:30 blog_burst warn not started yet', '11:50 x_radar warn running', '17:30 linkedin_pm muted upcoming'
+  ]);
+  assert.equal(agendaHojeHtml(null), '<p class="muted">Could not read the schedule.</p>');
+});
+
+const META = {
+  cover_grace_min: { default: 30, min: 5, max: 720, unit: 'min', label: 'Approved post without a cover turns red after' },
+  linkedin_warn_bdays: { default: 1, min: 1, max: 10, unit: 'business days', label: 'LinkedIn behind the blog: warning at' }
+};
+
+test('thresholds: the form shows each setting with its bounds; saving PATCHes dsb-api as the panel user', async () => {
+  const html = limitesHtml({ settings: { cover_grace_min: 30, linkedin_warn_bdays: 1 }, meta: META, changed: { key: 'cover_grace_min', updated_by: 'panel:m@x', updated_at: '2026-12-09T15:00:00Z' } });
+  assert.match(html, /<input type="hidden" name="acao" value="settings">/);
+  assert.match(html, /<input type="number" name="cover_grace_min" value="30" min="5" max="720" step="1" required> min/);
+  assert.match(html, /Last change: cover_grace_min by panel:m@x, 2026-12-09 12:00 BRT/);
+
+  const seen = [];
+  const T2 = 'admin-token-000000000000000000000000';
+  const env = {
+    DATA_SOURCE: 'api', INTERNAL_TOKEN: T, ADMIN_TOKEN: T2,
+    API: { fetch: async (req) => {
+      const body = req.method === 'PATCH' ? await req.json() : null;
+      seen.push({ method: req.method, path: new URL(req.url).pathname, actor: req.headers.get('x-actor'), body });
+      if (req.method === 'GET') return Response.json({ ok: true, settings: { cover_grace_min: 30, linkedin_warn_bdays: 1 }, meta: META });
+      if (body.settings.cover_grace_min > 720) return Response.json({ ok: false, error: 'invalid_value', message: 'cover_grace_min must be a whole number from 5 to 720' }, { status: 422 });
+      return Response.json({ ok: true, changed_keys: Object.keys(body.settings).filter((k) => body.settings[k] !== { cover_grace_min: 30, linkedin_warn_bdays: 1 }[k]) });
+    } }
+  };
+  const post = (form) => tratar(new Request('https://dsb-auditor/embed/panel', { method: 'POST', body: new URLSearchParams(form).toString(), headers: { 'content-type': 'application/x-www-form-urlencoded', 'x-admin-token': T2, 'x-actor': 'marcelo@example.com' } }), env);
+  let r = await post({ acao: 'settings', cover_grace_min: '45', linkedin_warn_bdays: '1' });
+  assert.equal(r.status, 303);
+  assert.match(decodeURIComponent(r.headers.get('Location').replace(/\+/g, ' ')), /ok=Thresholds saved \(cover_grace_min\); they apply at the next sweep\.#limites/);
+  const patch = seen.find((x) => x.method === 'PATCH');
+  assert.deepEqual(patch.body, { settings: { cover_grace_min: 45, linkedin_warn_bdays: 1 } });
+  assert.equal(patch.actor, 'panel:marcelo@example.com');
+  r = await post({ acao: 'settings', cover_grace_min: '900' });
+  assert.match(decodeURIComponent(r.headers.get('Location').replace(/\+/g, ' ')), /err=Could not save the thresholds: cover_grace_min must be a whole number from 5 to 720/);
+  r = await post({ acao: 'settings', cover_grace_min: '1.5' });
+  assert.match(decodeURIComponent(r.headers.get('Location').replace(/\+/g, ' ')), /err=Could not save the thresholds: cover_grace_min must be a whole number/);
+});
+
+test('run audit now: runs once, then waits 2 min (KV); no KV means no limit', async () => {
+  const { env: base } = setup();
+  const T2 = 'admin-token-000000000000000000000000';
+  const m = new Map();
+  const kv = { async get(k, t) { const v = m.get(k); return v == null ? null : t === 'json' ? JSON.parse(v) : v; }, async put(k, v) { m.set(k, v); } };
+  const env = { ...base, ADMIN_TOKEN: T2, DSB_AUDITOR: kv };
+  const deps = { fetchImpl: async () => new Response('{}', { status: 404 }) };
+  const post = () => tratar(new Request('https://dsb-auditor/embed/panel', { method: 'POST', body: 'acao=run', headers: { 'content-type': 'application/x-www-form-urlencoded', 'x-admin-token': T2 } }), env, undefined, deps);
+  let r = await post();
+  let loc = decodeURIComponent(r.headers.get('Location').replace(/\+/g, ' '));
+  assert.match(loc, /ok=Audit run: \d+ problem\(s\), \d+ warning\(s\)\.#areas/);
+  assert.doesNotMatch(loc, /run=1/);
+  assert.equal(JSON.parse(m.get('ultimo')).slot, 'manual');
+  r = await post();
+  loc = decodeURIComponent(r.headers.get('Location').replace(/\+/g, ' '));
+  assert.match(loc, /err=An audit ran less than 2 min ago; try again in \d+ s\./);
 });

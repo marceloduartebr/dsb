@@ -3,9 +3,8 @@ import { checarQuadrados, DIAS_RECENTES } from './quadrado.js';
 import { capaValida } from './checagens.js';
 import { lerFrontmatter, prefixoDoSlug } from '../../../src/lib/push-catalogo.mjs';
 import { lerTexto } from './rede.js';
-import { checarBlog, checarCommits, checarNotion, checarPush, criarChecadorCapa } from './checagens.js';
+import { checarBlog, checarCommits, checarPush, criarChecadorCapa } from './checagens.js';
 import { calcularAlertas, calcularProblemas, enviarAlertas } from './alertas.js';
-import { severidadeSemCapa } from './severidade-capa.js';
 import { emBrasilia } from './horario.js';
 import { criarRede } from './rede.js';
 import { gravarExecucao } from './armazenamento.js';
@@ -20,7 +19,7 @@ export async function rodarAuditoria(env, { agora = new Date(), slot = 'manual',
     checarCommits(rede, env.GITHUB_TOKEN),
     checarPush(env),
   ]);
-  const notion = usesApi(env) ? await checarFilaApi(env, b.data, checarCapa) : await checarNotion(rede, env, b.data, checarCapa);
+  const notion = usesApi(env) ? await checarFilaApi(env, b.data, checarCapa) : { ativo: false };
   const quadrado = await checarQuadrados(rede, env.DSB_AUDITOR, alvosQuadrado(checarCapa.vistas ? checarCapa.vistas() : [], blog, b.data), { capaValida, lerFrontmatter, lerTexto });
   const r = {
     versao: 1,
@@ -28,15 +27,13 @@ export async function rodarAuditoria(env, { agora = new Date(), slot = 'manual',
     dataBrt: b.data,
     horaBrt: b.hhmm,
     slot,
-    flags: { alertas: env.ALERTAS === 'on' ? 'on' : 'off', okDiario: env.ALERTA_OK_DIARIO === 'on' ? 'on' : 'off', notion: env.NOTION === 'on' ? 'on' : 'off', fonte: usesApi(env) ? 'api' : 'notion' },
+    flags: { alertas: env.ALERTAS === 'on' ? 'on' : 'off', okDiario: env.ALERTA_OK_DIARIO === 'on' ? 'on' : 'off', fonte: usesApi(env) ? 'api' : 'none' },
     blog,
     github,
     push,
     notion,
     quadrado,
   };
-  // Fila sem capa: alerta até passar a rodada de capas do dia útil (ver severidade-capa.js).
-  if (notion && notion.ok) for (const c of notion.semCapa || []) c.severidade = severidadeSemCapa(c.entrouEm, agora);
   r.problemas = calcularProblemas(r);
   r.alertas = calcularAlertas(r);
   r.ok = r.problemas.length === 0;
@@ -58,16 +55,15 @@ export function comIssuesAgora(r, issues) {
   return out;
 }
 
-/** Lista para a rotina de capas: itens da fila (Notion) e briefings de hoje sem capa válida. */
+/** Covers to make or fix: approved posts without a working cover and today's briefings with a broken cover. */
 export function capasFaltando(r) {
   if (!r) return { ok: false, erro: 'sem_execucao', itens: [] };
   const itens = [];
-  for (const c of (r.notion && r.notion.semCapa) || []) itens.push({ origem: 'fila', id: c.id, topic: c.topic, status: c.status, imageUrl: c.imageUrl, motivo: c.motivo, severidade: c.severidade || 'problema' });
+  for (const c of (r.notion && r.notion.semCapa) || []) itens.push({ origem: 'fila', id: c.id, topic: c.topic, status: c.status, imageUrl: c.imageUrl, motivo: c.motivo });
   for (const i of (r.blog && r.blog.itens) || []) if (!i.capa.ok) itens.push({ origem: 'blog', slug: i.slug, imageUrl: i.capa.url, motivo: i.capa.motivo });
   return {
     ok: true,
     em: r.em,
-    notion: r.notion && r.notion.ativo ? 'on' : 'off',
     truncado: !!((r.notion && r.notion.fila && r.notion.fila.truncado) || (r.blog && r.blog.truncado)),
     total: itens.length,
     itens,

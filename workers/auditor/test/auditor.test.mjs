@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { slotDoTick, emBrasilia } from '../src/horario.js';
-import { capaValida, urlsIdiomas, resumirPagina, commitsDoAtom, checarPush } from '../src/checagens.js';
+import { capaValida, urlsIdiomas, commitsDoAtom, checarPush } from '../src/checagens.js';
 import { calcularProblemas, enviarAlertas, montarAlerta } from '../src/alertas.js';
 import { capasFaltando, rodarAuditoria } from '../src/auditoria.js';
 import { tratar } from '../src/index.js';
@@ -128,51 +128,10 @@ test('problemas: capa 404 e ES 404 aparecem; capas-faltando lista o blog', async
   const r = await rodarAuditoria({ DSB_AUDITOR: kv }, { agora: AGORA, fetchImpl: fakeFetch({ capaStatus: 404, esStatus: 404 }) });
   assert.equal(r.ok, false);
   assert.ok(r.problemas.some((p) => p.includes('ES 404')));
-  assert.ok(r.problemas.some((p) => p.includes('capa http')));
+  assert.ok(r.problemas.some((p) => p.startsWith('Blog: ') && p.includes('live cover http')), r.problemas.join(' | '));
   const cf = capasFaltando(r);
   assert.equal(cf.total, 1);
   assert.equal(cf.itens[0].origem, 'blog');
-});
-
-test('Notion on: Novo do dia, Aprovado sem capa, Publicado sem URN', async () => {
-  const pagina = (id, topic, status, extra = {}) => ({ id, properties: {
-    Topic: { title: [{ plain_text: topic }] }, Status: { select: { name: status } }, Tipo: { select: { name: 'Notícia' } }, ...extra,
-  } });
-  const notion = (body) => {
-    const s = JSON.stringify(body);
-    if (s.includes('Added At')) return resp(200, { results: [pagina('n1', 'Novo 1', 'Novo')] });
-    if (s.includes('Published At')) return resp(200, { results: [
-      pagina('p1', 'Pub com URN', 'Publicado', { 'Publish Notes': { rich_text: [{ plain_text: 'urn:li:share:1' }] } }),
-      pagina('p2', 'Pub sem URN', 'Publicado', { 'Publish Notes': { rich_text: [] } }),
-      pagina('p3', 'Pub só no blog', 'Publicado', { 'Publish Notes': { rich_text: [{ plain_text: 'Somente blog' }] } }),
-    ] });
-    return resp(200, { results: [
-      pagina('a1', 'Aprovado ok', 'Aprovado', { 'Image URL': { url: 'https://covers.duarte.top/covers/x.jpg' } }),
-      pagina('a2', 'Aprovado sem capa', 'Aprovado', { 'Image URL': { url: null } }),
-    ] });
-  };
-  const kv = kvMem();
-  const calls = [];
-  const r = await rodarAuditoria({ DSB_AUDITOR: kv, PUSH_AGENDA: PUSH_OK, NOTION: 'on', NOTION_TOKEN: 'secret-notion' }, { agora: AGORA, fetchImpl: fakeFetch({ notion, calls }) });
-  assert.equal(r.notion.ok, true);
-  assert.equal(r.notion.novosHoje.total, 1);
-  assert.equal(r.notion.novosHoje.aindaNovo, 1);
-  assert.deepEqual(r.notion.semCapa.map((x) => x.id), ['a2']);
-  assert.deepEqual(r.notion.publicadosSemUrn.map((x) => x.id), ['p2']);
-  assert.equal(r.notion.aprovadosPorTipo['Notícia'], 2);
-  assert.ok(!JSON.stringify(r).includes('secret-notion'));
-  const notionCalls = calls.filter((c) => c.url.includes('notion.com'));
-  assert.equal(notionCalls.length, 3);
-  assert.ok(notionCalls.every((c) => c.method === 'POST' && c.url.includes('/query'))); // só consultas
-  const cf = capasFaltando(r);
-  assert.ok(cf.itens.some((i) => i.origem === 'fila' && i.id === 'a2'));
-});
-
-test('Notion on sem token: erro claro, sem chamada', async () => {
-  const calls = [];
-  const r = await rodarAuditoria({ DSB_AUDITOR: kvMem(), NOTION: 'on' }, { agora: AGORA, fetchImpl: fakeFetch({ calls }) });
-  assert.equal(r.notion.erro, 'sem_token');
-  assert.ok(!calls.some((c) => c.url.includes('notion.com')));
 });
 
 test('orçamento de subrequests nunca passa do teto', async () => {
@@ -207,25 +166,9 @@ test('HTTP: health público; status exige bearer; sem secret = 503', async () =>
   assert.equal(r.status, 405);
 });
 
-test('resumirPagina: marcador Somente blog (sem URN) não conta como Publicado sem URN', () => {
-  const pg = (n) => resumirPagina({ id: 'x', properties: { 'Publish Notes': { rich_text: [{ plain_text: n }] } } });
-  for (const n of ['Somente blog', 'publicado: SOMENTE BLOG | old', 'somente-blog', 'Somente  blog — sem LinkedIn']) {
-    const p = pg(n);
-    assert.equal(p.somenteBlog, true, n);
-    assert.equal(p.temUrn, false, n);
-  }
-  for (const n of ['', 'blog somente', 'somenteblog', 'LinkedIn falhou']) assert.equal(pg(n).somenteBlog, false, n);
-});
-
-test('resumirPagina detecta URN', () => {
-  const p = resumirPagina({ id: 'a-b', properties: { 'Publish Notes': { rich_text: [{ plain_text: 'x urn:li:share:9' }] } } });
-  assert.equal(p.id, 'ab');
-  assert.equal(p.temUrn, true);
-});
-
 test('calcularProblemas: curadoria vazia às 07:50', () => {
-  const p = calcularProblemas({ slot: '07:50', blog: { itens: [] }, push: { ok: true }, notion: { ativo: true, ok: true, semCapa: [], publicadosSemUrn: [], novosHoje: { total: 0 } } });
-  assert.ok(p.some((x) => x.includes('Curadoria')));
+  const p = calcularProblemas({ slot: '07:50', blog: { itens: [] }, push: { ok: true }, notion: { ativo: true, ok: true, fonte: 'api', semCapa: [], novosHoje: { total: 0 }, issues: [] } });
+  assert.deepEqual(p, ['Curation & approval: Nothing added today by 07:50']);
 });
 
 test('GitHub API 403 cai no feed Atom', async () => {
@@ -304,7 +247,7 @@ test('painel: sem auth e sem ACCESS_* → 404; health intacto; bearer → 200 HT
   const body = await r.text();
   assert.match(body, /DSB Auditor/);
   assert.match(body, /15:42/);
-  assert.match(body, /Alerts: /);
+  assert.match(body, /<h2>Areas<\/h2>/);
   assert.match(body, /All good/);
   assert.match(body, /rel="icon"[^>]*href="\/pwa\/dsba\/favicon\.svg"/);
   assert.match(body, /rel="apple-touch-icon"[^>]*href="\/pwa\/dsba\/apple-touch-icon\.png"/);
@@ -378,7 +321,7 @@ test('autorizarPainel: JWT Access válido libera sem bearer', async () => {
   }
 });
 
-test('renderPainel: lista capas e flags em português', () => {
+test('renderPainel: areas, last phone alert in the footer, no Notion-era cards', () => {
   const html = renderPainel({
     em: '2026-11-09T21:15:00Z', dataBrt: HOJE, horaBrt: '18:15', slot: '18:15', ok: false,
     problemas: ['Fila: sem capa — Foo'],
@@ -390,12 +333,13 @@ test('renderPainel: lista capas e flags em português', () => {
     alerta: { enviado: false, motivo: 'repetido' },
     subrequests: { usadas: 20, orcamento: 45 },
   }, { ultimoAlerta: { data: HOJE, em: '2026-11-09T18:00:00Z', titulo: 'DSB: 1 problema(s) às 15:00', tipo: 'problema', slot: 'manual' } });
-  assert.match(html, /Missing covers/);
-  assert.match(html, /Foo/);
-  assert.match(html, /Alerts: /);
-  assert.match(html, /Last alert/);
-  assert.match(html, /problem/);
-  assert.match(html, /Blog ES/);
+  assert.match(html, /<h2>Areas<\/h2>/);
+  assert.match(html, /<span class="estado bad">Problem<\/span> <strong>Blog<\/strong>/);
+  assert.match(html, /s: PT 200 \/ ES 404 \/ EN 200/);
+  assert.match(html, /s: live cover /);
+  assert.match(html, /last phone alert: DSB: 1 problem\(s\) at 15:00/);
+  assert.match(html, /Run audit now/);
+  for (const old of ['Missing covers', 'Flags', 'Checks', 'Last alert sent', 'without URN']) assert.ok(!html.includes(old), old);
   assert.match(html, /\/pwa\/dsba\/favicon\.svg/);
   assert.match(html, /\/pwa\/dsba\/apple-touch-icon\.png/);
 });
@@ -500,8 +444,8 @@ test('comIssuesAgora: problems, alerts and ok follow the live issues, not the st
   stored.problemas = ['a', 'b', 'c', 'd'];
   const live = [{ id: 113, severity: 'error', stage: 'x', summary: 'issue 113' }, { id: 116, severity: 'warning', stage: 'linkedin', summary: 'w' }];
   const r = comIssuesAgora(stored, live);
-  assert.deepEqual(r.problemas, ['Issue #113 (x): issue 113']);
-  assert.deepEqual(r.alertas, ['1 open warning issue(s) in dsb-api']);
+  assert.deepEqual(r.problemas, ['X: issue 113']);
+  assert.deepEqual(r.alertas, ['LinkedIn: w']);
   assert.equal(r.ok, false);
   assert.equal(stored.problemas.length, 4); // the stored run is not changed
   assert.equal(comIssuesAgora(stored, []).ok, true);

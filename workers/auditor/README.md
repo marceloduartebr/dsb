@@ -16,7 +16,7 @@ Nunca publica, nunca grava no Notion, nunca faz fan-out de push.
 | GET | `/health` | pública | `{ok:true}` |
 | GET | `/painel` | Cloudflare Access JWT **ou** Bearer | HTML do status (só lê KV; não dispara rede/push). Sem Access e sem bearer → **404** |
 | GET | `/status` | Bearer `AUDITOR_TOKEN` | última execução + histórico |
-| GET | `/capas-faltando` | Bearer | itens da fila (Novo/Aprovado) e briefings de hoje sem capa válida |
+| GET | `/capas-faltando` | Bearer | approved posts and today's briefings without a working cover |
 | POST | `/rodar` | Bearer | roda a auditoria agora (sem alerta se `ALERTAS=off`) |
 
 ## Checagens

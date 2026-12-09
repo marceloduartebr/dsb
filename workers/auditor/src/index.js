@@ -9,7 +9,7 @@ import { SITE } from './constantes.js';
 export const HOST_ATALHO = 'dsba.duarte.top';
 export const HOST_PAINEL = 'dsb-auditor.duarte.top';
 import { dispararFilaPush } from './fila-push.js';
-import { usesApi, resolveIssue, issuesAgora, actOnXPublication } from './fila-api.js';
+import { usesApi, resolveIssue, issuesAgora, actOnXPublication, lerAuditSettings, salvarAuditSettings, lerSchedule } from './fila-api.js';
 import { ERRO_EN } from './i18n.js';
 
 function json(obj, status = 200) {
@@ -48,7 +48,21 @@ async function iconeEstatico(request, env) {
 }
 
 /** STG panel action: resolve/ignore an issue through dsb-api-stg, then back to the panel with a fresh sweep. */
-async function resolverIssue(request, env, url, authAdmin = null) {
+/** Run audit now: at most one manual run every 2 min (KV `manual:ultimo`); seconds left, 0 = go. No KV: no limit. */
+export const INTERVALO_MANUAL_MS = 2 * 60_000;
+async function esperaRodadaManual(kv, agora = Date.now()) {
+  if (!kv) return 0;
+  try {
+    const ult = Number(await kv.get('manual:ultimo')) || 0;
+    if (agora - ult < INTERVALO_MANUAL_MS) return Math.ceil((INTERVALO_MANUAL_MS - (agora - ult)) / 1000);
+    await kv.put('manual:ultimo', String(agora));
+  } catch {
+    /* no limit when KV fails */
+  }
+  return 0;
+}
+
+async function resolverIssue(request, env, url, authAdmin = null, deps = {}) {
   const auth = authAdmin || (await autorizarPainel(request, env));
   if (!auth.ok || (auth.via !== 'access' && auth.via !== 'admin')) return json({ ok: false, erro: auth.erro || 'nao_autorizado' }, auth.status || 401);
   // dsb-admin checks Origin and CSRF on its own form before forwarding; direct posts must be same-origin.
@@ -72,7 +86,24 @@ async function resolverIssue(request, env, url, authAdmin = null) {
         skip: 'skipped on X; its X issues are closed'
       }[action];
       volta.searchParams.set('ok', `Post ${postId}${pub ? ` (publication ${pub.id})` : ''}: ${said}.`);
-      volta.hash = 'issues';
+      volta.hash = 'areas';
+      return new Response(null, { status: 303, headers: { Location: volta.pathname + volta.search + volta.hash, 'Cache-Control': 'no-store' } });
+    }
+    if (form.get('acao') === 'settings') {
+      const changed = await salvarAuditSettings(env, form, auth.email);
+      volta.searchParams.set('ok', changed.length ? `Thresholds saved (${changed.join(', ')}); they apply at the next sweep.` : 'No threshold changed.');
+      volta.hash = 'limites';
+      return new Response(null, { status: 303, headers: { Location: volta.pathname + volta.search + volta.hash, 'Cache-Control': 'no-store' } });
+    }
+    if (form.get('acao') === 'run') {
+      volta.searchParams.delete('run');
+      const espera = await esperaRodadaManual(env.DSB_AUDITOR);
+      if (espera > 0) volta.searchParams.set('err', `An audit ran less than 2 min ago; try again in ${espera} s.`);
+      else {
+        const r = await rodarAuditoria(env, { slot: 'manual', ...deps });
+        volta.searchParams.set('ok', `Audit run: ${r.problemas.length} problem(s), ${r.alertas.length} warning(s).`);
+      }
+      volta.hash = 'areas';
       return new Response(null, { status: 303, headers: { Location: volta.pathname + volta.search + volta.hash, 'Cache-Control': 'no-store' } });
     }
     if (form.get('acao') !== 'issue') throw new Error('unknown action');
@@ -81,9 +112,10 @@ async function resolverIssue(request, env, url, authAdmin = null) {
     await resolveIssue(env, id, status, form.get('resolution'), auth.email);
     volta.searchParams.set('ok', `Issue #${id} ${status} with your note.`);
   } catch (e) {
-    volta.searchParams.set('err', `Could not update the issue: ${String((e && e.message) || e).slice(0, 200)}`);
+    const oque = { settings: 'save the thresholds', run: 'run the audit' }[form.get('acao')] || 'update the issue';
+    volta.searchParams.set('err', `Could not ${oque}: ${String((e && e.message) || e).slice(0, 200)}`);
   }
-  volta.hash = 'issues';
+  volta.hash = 'areas';
   return new Response(null, { status: 303, headers: { Location: volta.pathname + volta.search + volta.hash, 'Cache-Control': 'no-store' } });
 }
 
@@ -148,8 +180,8 @@ export async function tratar(request, env, ctx, deps = {}) {
     if (!authAdmin.ok) return json({ ok: false, erro: 'nao_autorizado' }, 401);
   }
   if (path === '/panel' || embed) {
-    // POST resolves or ignores an issue through dsb-api (Access login or dsb-admin, note required).
-    if (request.method === 'POST' && usesApi(env)) return resolverIssue(request, env, url, authAdmin);
+    // POST: resolve/ignore an issue, fix on X, save the thresholds or run the audit now (Access login or dsb-admin).
+    if (request.method === 'POST' && usesApi(env)) return resolverIssue(request, env, url, authAdmin, deps);
     if (request.method !== 'GET') return json({ ok: false, erro: 'metodo' }, 405);
     const auth = authAdmin || (await autorizarPainel(request, env));
     if (!auth.ok) {
@@ -182,7 +214,8 @@ export async function tratar(request, env, ctx, deps = {}) {
     const flash = usesApi(env) && (url.searchParams.get('ok') || url.searchParams.get('err'))
       ? { texto: String(url.searchParams.get('ok') || url.searchParams.get('err')).slice(0, 300), erro: !url.searchParams.get('ok') }
       : null;
-    return html(renderPainel(ultimo, { ultimoAlerta, ambiente: env.APP_ENV === 'stg' ? 'stg' : '', flash, fonte: usesApi(env) ? 'api' : 'notion' }));
+    const [limites, agenda] = usesApi(env) ? await Promise.all([lerAuditSettings(env), lerSchedule(env)]) : [null, null];
+    return html(renderPainel(ultimo, { ultimoAlerta, ambiente: env.APP_ENV === 'stg' ? 'stg' : '', flash, fonte: usesApi(env) ? 'api' : '', limites, agenda }));
   }
 
   if (!['/status', '/capas-faltando', '/rodar'].includes(path)) return json({ ok: false, erro: 'nao_encontrado' }, 404);

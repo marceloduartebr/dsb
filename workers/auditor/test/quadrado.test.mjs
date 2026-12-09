@@ -131,15 +131,15 @@ test('quadrado: vira problema no alerta e linha no painel', () => {
     ] },
   };
   const p = calcularProblemas(r);
-  assert.ok(p.includes('Capa: quadrado escuro atrás do escudo — 2026-11-09-anpd-balanco-seis-anos'));
-  assert.ok(p.includes('Capa: quadrado escuro atrás do escudo — Item da fila'));
+  assert.ok(p.includes('Covers: Dark square behind the shield: 2026-11-09-anpd-balanco-seis-anos'));
+  assert.ok(p.includes('Covers: Dark square behind the shield: Item da fila'));
   r.problemas = p;
   const html = renderPainel(r, {});
-  assert.match(html, /Covers \(shield without dark square\)/);
-  assert.match(html, /2026-11-09-anpd-balanco-seis-anos/);
-  // Sem a chave (execuções antigas no KV): painel não quebra nem mostra a linha.
+  assert.match(html, /<span class="estado bad">Problem<\/span> <strong>Covers<\/strong>/);
+  assert.match(html, /Dark square behind the shield: 2026-11-09-anpd-balanco-seis-anos/);
+  // Without the key (old runs in KV): the panel does not break or show the line.
   delete r.quadrado;
-  assert.doesNotMatch(renderPainel(r, {}), /escudo sem quadrado/);
+  assert.doesNotMatch(renderPainel(r, {}), /Dark square/);
 });
 
 test('checarQuadrados: ETag do HEAD entra na chave (capa regerada no mesmo URL é reavaliada)', async () => {
