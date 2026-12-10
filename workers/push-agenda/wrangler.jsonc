@@ -5,7 +5,8 @@
 //   CRON_DOCUMENTADO. dsb-auditor's cron fires on those ticks and calls the named entrypoint CronAgenda.tick
 //   (src/index.js) through its PUSH_CRON service binding, with the tick's scheduledTime.
 // - triggers.crons is [] on purpose: wrangler deploy deletes any cron left on this Worker. To roll back (needs a
-//   free cron slot in the account), put "25 14,22 * * 1-5" back here and drop the :25 minute from dsb-auditor.
+//   free cron slot in the account), put "25 14,22 * * 1-5" back here and remove dsb-auditor's PUSH_CRON call.
+// - Deploy dsb-auditor (with PUSH_CRON) first, then this Worker: no tick is lost or doubled. RUNBOOK.md.
 // - There is no PUSH_SEND var. The cron tick does not send unless the secret is exactly "on"
 //   and the SQLite key "envio" is "on" (default: missing = off).
 // - Fan-out to the whole KV also needs the SQLite key "fanout" = "on" (default: missing = off).
