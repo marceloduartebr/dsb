@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { papelDoTick } from '../src/horario.js';
+import { CRON } from '../src/constantes.js';
+import { readFileSync } from 'node:fs';
 import worker from '../src/index.js';
 
 // Every tick of "15,25,30,50 10-22 * * *" over one week (Mon 2026-12-07 .. Sun 2026-12-13).
@@ -14,7 +16,8 @@ function ticksDaSemana() {
   return out;
 }
 
-// Reference: does a UTC instant match a 5-field cron of plain lists/ranges?
+// Reference: does a UTC instant match a 5-field cron of plain lists/ranges? Weekdays here use JS numbering
+// (0 = Sunday), so '1-5' means Monday to Friday, the intended dsb-push days.
 function casa(cron, t) {
   const [mi, ho, , , dw] = cron.split(' ');
   const d = new Date(t);
@@ -77,4 +80,17 @@ test('scheduled: auditor ticks keep the queue trigger and never call dsb-push', 
   await rodar(env, Date.UTC(2026, 11, 10, 11, 30)); // not an audit slot: queue trigger only
   assert.deepEqual(chamadas.push, []);
   assert.equal(chamadas.fila, 1);
+});
+
+test('CRON matches wrangler.jsonc and covers every tick papelDoTick uses', () => {
+  const texto = readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
+  assert.ok(texto.includes(`"crons": ["${CRON}"]`));
+  for (let d = 7; d <= 13; d++) {
+    for (let h = 0; h < 24; h++) {
+      for (let m = 0; m < 60; m++) {
+        const t = Date.UTC(2026, 11, d, h, m);
+        if (papelDoTick(t)) assert.ok(casa(CRON, t), new Date(t).toISOString());
+      }
+    }
+  }
 });
