@@ -165,12 +165,13 @@ function jsonc(arquivo) {
   return JSON.parse(texto);
 }
 
-test('config do agendador versiona o cron e não reutiliza recurso do site além do KV existente', () => {
+test('config do agendador não tem cron próprio (vive no dsb-auditor) e não reutiliza recurso do site além do KV existente', () => {
   const agenda = jsonc(path.join(aqui, '../wrangler.jsonc'));
   const site = jsonc(path.join(aqui, '../../../wrangler.jsonc'));
   assert.equal(agenda.name, 'dsb-push');
-  assert.deepEqual(agenda.triggers, { crons: [CRON_DOCUMENTADO] });
-  assert.equal(CRON_DOCUMENTADO, '25 14,22 * * 1-5');
+  // O cron vive no dsb-auditor (limite de 5 crons por conta); aqui fica vazio de propósito.
+  assert.deepEqual(agenda.triggers, { crons: [] });
+  assert.equal(CRON_DOCUMENTADO, '25 14,22 * * MON-FRI');
   assert.equal(JSON.stringify(agenda).includes('PUSH_SEND'), false);
   assert.equal(JSON.stringify(agenda).includes('PUSH_ENVIO'), false);
   assert.equal(agenda.observability.traces.enabled, false);

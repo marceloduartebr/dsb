@@ -1,10 +1,12 @@
 // DSB Web Push scheduling Worker. Separate from the site Worker (wrangler.jsonc at the root, name "dsb").
 //
-// THIS FILE TURNS ON THE SCHEDULE ONLY. IT DOES NOT TURN ON SENDING.
-// - triggers.crons is the versioned source of the cron: "25 14,22 * * 1-5"
-//   (weekdays, 11:25 and 19:25 Brasília, UTC−3). Same as CRON_DOCUMENTADO.
-// - wrangler deploy replaces the account's crons for this Worker with this key. Removing it in a later deploy
-//   deletes the schedule. Do not create the cron only in the dashboard.
+// THIS WORKER HAS NO CRON TRIGGER OF ITS OWN (Workers Free: 5 crons per account, all in use).
+// - The schedule: "25 14,22 * * MON-FRI" UTC (11:25 and 19:25 Brasília). Same as
+//   CRON_DOCUMENTADO. dsb-auditor's cron fires on those ticks and calls the named entrypoint CronAgenda.tick
+//   (src/index.js) through its PUSH_CRON service binding, with the tick's scheduledTime.
+// - triggers.crons is [] on purpose: wrangler deploy deletes any cron left on this Worker. To roll back (needs a
+//   free cron slot in the account), put "25 14,22 * * MON-FRI" back here (Cloudflare counts 1 = Sunday, so never "1-5") and remove dsb-auditor's PUSH_CRON call.
+// - Deploy dsb-auditor (with PUSH_CRON) first, then this Worker: no tick is lost or doubled. RUNBOOK.md.
 // - There is no PUSH_SEND var. The cron tick does not send unless the secret is exactly "on"
 //   and the SQLite key "envio" is "on" (default: missing = off).
 // - Fan-out to the whole KV also needs the SQLite key "fanout" = "on" (default: missing = off).
@@ -23,7 +25,7 @@
 //    Until PUSH_SEND is set, the code reads the old secret PUSH_ENVIO (same meaning), so renaming changes nothing.
 //    Fan-out: SQLite key `fanout` (admin /admin/fanout). Also survives deploys.
 //    All three are independent of the cron.
-// 2. Cron: the triggers key below. Do not remove it unless the schedule should stop.
+// 2. Cron: dsb-auditor's triggers + its PUSH_CRON binding (workers/auditor on the cutover-prod branch).
 // 3. Never put PUSH_SEND in "vars". A committed "off" would apply on every deploy and would erase a value set
 //    as a secret outside the file, with nothing in the diff if someone just "cleans up" the line.
 //    Missing + off by default in the code is the safe behaviour.
@@ -73,6 +75,6 @@
     }
   ],
   "triggers": {
-    "crons": ["25 14,22 * * 1-5"]
+    "crons": []
   }
 }
