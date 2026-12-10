@@ -66,7 +66,7 @@ const tipoOf = (tipo: string) =>
           {featured.data.tags.map((tag) => <span class="tag">{tag}</span>)}
         </div>
       </div>
-      <img src={featured.data.cover} alt="" />
+      <img src={featured.data.cover} alt="" width="1200" height="675" fetchpriority="high" decoding="async" />
     </a>
   ) : (
     <p class="muted">{copy.empty}</p>
@@ -86,7 +86,7 @@ const tipoOf = (tipo: string) =>
               <h2 style="font-size:22px;margin:8px 0">{post.data.title}</h2>
               <p class="muted">{post.data.description}</p>
             </div>
-            <img src={post.data.cover} alt="" />
+            <img src={post.data.cover} alt="" width="1200" height="675" loading="lazy" decoding="async" />
           </a>
         ))}
       </div>

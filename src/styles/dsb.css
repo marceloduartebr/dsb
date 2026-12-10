@@ -4,7 +4,7 @@
   --card: #171c25;
   --text: #eef1f6;
   --muted: #9aa3b2;
-  --faint: #6b7382;
+  --faint: #858d9c; /* 4.5:1 or more on --card, --bg and --bg2 (WCAG AA) */
   --gold: #d4a054;
   --border: #2a3140;
   --radius: 14px;
