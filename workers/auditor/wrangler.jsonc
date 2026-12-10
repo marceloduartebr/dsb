@@ -47,7 +47,7 @@
     { "binding": "API", "service": "dsb-api" },
     { "binding": "PUSH_AGENDA", "service": "dsb-push" },
     // PUSH_CRON: dsb-push's schedule (14:25 and 22:25 UTC, weekdays) via its named entrypoint CronAgenda (RPC).
-    // dsb-push must be deployed with that entrypoint before this binding is deployed.
+    // Deploy this Worker first: until dsb-push publishes CronAgenda the call fails and logs cron_push_erro.
     { "binding": "PUSH_CRON", "service": "dsb-push", "entrypoint": "CronAgenda" },
     // FILA: a cada tick do cron, POST /interno/checar-novos no dsb-admin (avisos push da fila; secret FILA_INTERNO_TOKEN).
     { "binding": "FILA", "service": "dsb-admin" }
