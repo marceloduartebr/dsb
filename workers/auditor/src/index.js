@@ -1,7 +1,8 @@
 import { autorizar, autorizarPainel } from './auth.js';
 import { capasFaltando, comIssuesAgora, rodarAuditoria } from './auditoria.js';
 import { lerHistorico, lerUltimo, lerUltimoAlerta } from './armazenamento.js';
-import { slotDoTick } from './horario.js';
+import { papelDoTick, slotDoTick } from './horario.js';
+import { dispararCronPush } from './cron-push.js';
 import { renderPainel, renderLeituras } from './painel.js';
 import { obterLeituras } from './leituras.js';
 import { SITE } from './constantes.js';
@@ -251,6 +252,12 @@ export default {
     return jsonErroEn(res);
   },
   async scheduled(controller, env, ctx) {
+    const papel = papelDoTick(controller.scheduledTime);
+    if (papel === 'push') {
+      ctx.waitUntil(dispararCronPush(env, controller.scheduledTime)); // dsb-push's own schedule, nothing else
+      return;
+    }
+    if (papel !== 'auditor') return; // extra tick of the shared cron: exits without network or KV
     ctx.waitUntil(dispararFilaPush(env)); // avisos da fila (dsb-admin); isolado da auditoria
     const slot = slotDoTick(controller.scheduledTime);
     if (!slot) return; // tick fora dos horários: sai sem rede nem KV

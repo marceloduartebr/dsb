@@ -5,7 +5,7 @@ Worker de auditoria do DSB, **só leitura**. Substituirá as rotinas de aviso do
 Nunca publica, nunca grava no Notion, nunca faz fan-out de push.
 
 - URL: `https://dsb-auditor.marceloduarte.workers.dev` (domínio: `https://dsb-auditor.duarte.top`)
-- Cron (1 trigger): `15,30,50 10-21 * * 1-5` UTC. O código só roda em 07:50 (curadoria 07:00), 08:15 (capas 08:00), 09:15 (blog 08:30), 09:50 (LinkedIn 09:00), 17:50 (blog 17:00) e 18:15 (LinkedIn 17:30) de Brasília; os outros ticks saem sem rede.
+- Cron (1 trigger, compartilhado com o dsb-push): `15,25,30,50 10-22 * * *` UTC. Os ticks de 14:25 e 22:25 UTC de segunda a sexta chamam `CronAgenda.tick` do dsb-push pelo binding `PUSH_CRON` (o dsb-push não tem cron próprio; limite de 5 crons da conta) e mais nada. Dos ticks `15,30,50 10-21 * * *`, a auditoria só roda em 07:50 (curadoria 07:00), 08:15 (capas 08:00), 09:15 (blog 08:30), 09:50 (LinkedIn 09:00), 17:50 (blog 17:00) e 18:15 (LinkedIn 17:30) de Brasília; os outros ticks saem sem rede.
 - KV próprio: `DSB_AUDITOR` (`ultimo`, `historico` com as 30 últimas). 2 gravações por execução.
 - Service Binding `PUSH_AGENDA` → `dsb-push`, só `GET /health` (e `/admin/status` se `PUSH_ADMIN_TOKEN` existir).
 

@@ -1,7 +1,10 @@
 // Worker de auditoria do DSB (só leitura). Independente do site e do dsb-push.
 // - Nunca publica, nunca grava no Notion, nunca faz fan-out de push.
-// - 1 Cron Trigger: "15,30,50 10-21 * * 1-5" (UTC). O código só roda nos 6 horários
-//   de Brasília (07:50, 08:15, 09:15, 09:50, 17:50, 18:15); os outros ticks saem sem rede.
+// - 1 Cron Trigger: "15,25,30,50 10-22 * * *" (UTC), shared with dsb-push (Workers Free: 5 crons per account).
+//   Auditor ticks are the "15,30,50 10-21 * * *" ones; the audit itself only runs at the 6 Brasília times
+//   (07:50, 08:15, 09:15, 09:50, 17:50, 18:15). The 14:25 and 22:25 ticks Monday to Friday call dsb-push's
+//   CronAgenda.tick through PUSH_CRON (dsb-push has no cron of its own). Every other tick exits without network.
+//   Ticks are sorted by papelDoTick (src/horario.js, lists in src/constantes.js).
 // - ALERTAS="on" (e ALERTA_OK_DIARIO="on"): problemas viram POST /admin/alerta no dsb-push
 //   (Service Binding + secret ALERTA_TOKEN); a allowlist de 2 inscrições do Marcelo fica fixa lá.
 //   OK diário "tudo certo" só no slot 18:15 BRT, no máx. 1×/dia (KV alerta:ultimo).
@@ -44,6 +47,9 @@
   "services": [
     { "binding": "API", "service": "dsb-api" },
     { "binding": "PUSH_AGENDA", "service": "dsb-push" },
+    // PUSH_CRON: dsb-push's schedule (14:25 and 22:25 UTC, Monday to Friday) via its named entrypoint CronAgenda (RPC).
+    // Deploy this Worker first: until dsb-push publishes CronAgenda the call fails and logs cron_push_erro.
+    { "binding": "PUSH_CRON", "service": "dsb-push", "entrypoint": "CronAgenda" },
     // FILA: a cada tick do cron, POST /interno/checar-novos no dsb-admin (avisos push da fila; secret FILA_INTERNO_TOKEN).
     { "binding": "FILA", "service": "dsb-admin" }
   ],
@@ -60,7 +66,7 @@
     "CF_ACCOUNT_ID": "33755e61c66edcba424c5cf9a1f9e676"
   },
   "triggers": {
-    "crons": ["15,30,50 10-21 * * *"]
+    "crons": ["15,25,30,50 10-22 * * *"]
   },
   "env": {
     "stg": {
