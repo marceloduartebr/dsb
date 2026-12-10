@@ -44,7 +44,7 @@ Religar: `--body on`.
 
 ## Cron (fallback)
 
-`25 14,22 * * 1-5` UTC → 11:25 e 19:25 em Brasília (UTC−3), disparado pelo cron do `dsb-auditor` (ver "Cron versionado"). Cobre o que o evento não enviou ou falhou. Dedupe por destinatário no Durable Object: quem já está `enviado` **não** recebe de novo.
+`25 14,22 * * MON-FRI` UTC → 11:25 e 19:25 em Brasília (UTC−3), disparado pelo cron do `dsb-auditor` (ver "Cron versionado"). Cobre o que o evento não enviou ou falhou. Dedupe por destinatário no Durable Object: quem já está `enviado` **não** recebe de novo.
 
 ## Teste isolado (sem fan-out)
 
@@ -84,13 +84,13 @@ Não apontar binding, KV, chave VAPID ou Durable Object para o Boa Nova do Dia. 
 
 ## Cron versionado
 
-Desde 10/12/2026 o `dsb-push` não tem cron próprio: a conta está no Workers Free (5 crons por conta) e o slot foi liberado para outro Worker. A agenda é a mesma, `CRON_DOCUMENTADO` = `25 14,22 * * 1-5`: 14:25 e 22:25 UTC, dias úteis, 11:25 e 19:25 em Brasília (UTC−3, sem horário de verão desde 2019).
+Desde 10/12/2026 o `dsb-push` não tem cron próprio: a conta está no Workers Free (5 crons por conta) e o slot foi liberado para outro Worker. A agenda é a mesma, `CRON_DOCUMENTADO` = `25 14,22 * * MON-FRI`: 14:25 e 22:25 UTC, de segunda a sexta, 11:25 e 19:25 em Brasília (UTC−3, sem horário de verão desde 2019). Atenção: no cron da Cloudflare 1 = domingo, então o antigo `25 14,22 * * 1-5` rodava de domingo a quinta. Usar sempre `MON-FRI`.
 
 - O `dsb-auditor` roda `15,25,30,50 10-22 * * *`. Nos ticks `:25` de 14h e 22h UTC, de segunda a sexta, chama `env.PUSH_CRON.tick(scheduledTime)`. `PUSH_CRON` é um service binding para o entrypoint nomeado `CronAgenda` deste Worker (`src/index.js`), que não é acessível pela internet. Os ticks `:25` de outras horas, os de fim de semana e os `:15`/`:30`/`:50` das 22h saem sem fazer nada (os `:15`/`:30`/`:50` das 10h às 21h continuam sendo da auditoria).
 - `CronAgenda.tick` faz o mesmo que o antigo `scheduled()`: `tick({ origem: 'cron', programado })` com o horário agendado do tick, então a janela de 20 minutos e o dedupe não mudam.
 - Em `workers/push-agenda/wrangler.jsonc`, `"triggers": { "crons": [] }`: o deploy apaga o cron deste Worker. A fonte da agenda é o `triggers` do `dsb-auditor` mais o binding `PUSH_CRON`, não este arquivo.
 - Ordem do deploy: primeiro o `dsb-auditor` (enquanto o entrypoint não existe, a chamada falha, é registrada em log como `cron_push_erro` e o cron antigo do `dsb-push` ainda dispara), depois o `dsb-push` (apaga o cron dele e publica o entrypoint no mesmo deploy). Assim não há tick perdido nem duplo.
-- Rollback (precisa de um slot de cron livre na conta): voltar `"crons": ["25 14,22 * * 1-5"]` aqui e tirar do `dsb-auditor` a chamada `PUSH_CRON` (o papel `push` em `papelDoTick`) e o binding. Fazer os dois juntos: com os dois ligados cada tick roda duas vezes (o dedupe por destinatário segura, mas não é o normal).
+- Rollback (precisa de um slot de cron livre na conta): voltar `"crons": ["25 14,22 * * MON-FRI"]` aqui e tirar do `dsb-auditor` a chamada `PUSH_CRON` (o papel `push` em `papelDoTick`) e o binding. Fazer os dois juntos: com os dois ligados cada tick roda duas vezes (o dedupe por destinatário segura, mas não é o normal).
 
 `envio`, `PUSH_SEND` e `fanout` continuam independentes e, enquanto estiverem off, o disparo do cron não manda notificação. `/admin/medir` ainda devolve `cronAtivoNoArquivo: false`: esse campo é um marcador fixo do código, anterior a esta chave. A fonte do cron é o `dsb-auditor` (ver acima), não essa resposta.
 

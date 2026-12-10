@@ -1,5 +1,5 @@
 /** Agenda documentada, não ativada: dias úteis 11:25 e 19:25 em America/Sao_Paulo (UTC−3, sem horário de verão desde 2019). */
-export const CRON_DOCUMENTADO = '25 14,22 * * 1-5';
+export const CRON_DOCUMENTADO = '25 14,22 * * MON-FRI';
 
 export const SITE = 'https://dsb.duarte.top';
 export const TOPICO = 'edicao';

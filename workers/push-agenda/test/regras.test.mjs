@@ -171,7 +171,7 @@ test('config do agendador não tem cron próprio (vive no dsb-auditor) e não re
   assert.equal(agenda.name, 'dsb-push');
   // O cron vive no dsb-auditor (limite de 5 crons por conta); aqui fica vazio de propósito.
   assert.deepEqual(agenda.triggers, { crons: [] });
-  assert.equal(CRON_DOCUMENTADO, '25 14,22 * * 1-5');
+  assert.equal(CRON_DOCUMENTADO, '25 14,22 * * MON-FRI');
   assert.equal(JSON.stringify(agenda).includes('PUSH_SEND'), false);
   assert.equal(JSON.stringify(agenda).includes('PUSH_ENVIO'), false);
   assert.equal(agenda.observability.traces.enabled, false);

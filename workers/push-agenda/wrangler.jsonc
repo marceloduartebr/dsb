@@ -1,11 +1,11 @@
 // DSB Web Push scheduling Worker. Separate from the site Worker (wrangler.jsonc at the root, name "dsb").
 //
 // THIS WORKER HAS NO CRON TRIGGER OF ITS OWN (Workers Free: 5 crons per account, all in use).
-// - The schedule is unchanged: "25 14,22 * * 1-5" UTC (weekdays, 11:25 and 19:25 Brasília). Same as
+// - The schedule: "25 14,22 * * MON-FRI" UTC (11:25 and 19:25 Brasília). Same as
 //   CRON_DOCUMENTADO. dsb-auditor's cron fires on those ticks and calls the named entrypoint CronAgenda.tick
 //   (src/index.js) through its PUSH_CRON service binding, with the tick's scheduledTime.
 // - triggers.crons is [] on purpose: wrangler deploy deletes any cron left on this Worker. To roll back (needs a
-//   free cron slot in the account), put "25 14,22 * * 1-5" back here and remove dsb-auditor's PUSH_CRON call.
+//   free cron slot in the account), put "25 14,22 * * MON-FRI" back here (Cloudflare counts 1 = Sunday, so never "1-5") and remove dsb-auditor's PUSH_CRON call.
 // - Deploy dsb-auditor (with PUSH_CRON) first, then this Worker: no tick is lost or doubled. RUNBOOK.md.
 // - There is no PUSH_SEND var. The cron tick does not send unless the secret is exactly "on"
 //   and the SQLite key "envio" is "on" (default: missing = off).
