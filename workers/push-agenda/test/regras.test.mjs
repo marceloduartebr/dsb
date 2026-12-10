@@ -169,7 +169,8 @@ test('config do agendador versiona o cron e não reutiliza recurso do site além
   const agenda = jsonc(path.join(aqui, '../wrangler.jsonc'));
   const site = jsonc(path.join(aqui, '../../../wrangler.jsonc'));
   assert.equal(agenda.name, 'dsb-push');
-  assert.deepEqual(agenda.triggers, { crons: [CRON_DOCUMENTADO] });
+  // O cron vive no dsb-auditor (limite de 5 crons por conta); aqui fica vazio de propósito.
+  assert.deepEqual(agenda.triggers, { crons: [] });
   assert.equal(CRON_DOCUMENTADO, '25 14,22 * * 1-5');
   assert.equal(JSON.stringify(agenda).includes('PUSH_SEND'), false);
   assert.equal(JSON.stringify(agenda).includes('PUSH_ENVIO'), false);

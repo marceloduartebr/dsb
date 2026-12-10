@@ -44,7 +44,7 @@ Religar: `--body on`.
 
 ## Cron (fallback)
 
-`triggers.crons` em `wrangler.jsonc`: `25 14,22 * * 1-5` → 11:25 e 19:25 em Brasília (UTC−3). Cobre o que o evento não enviou ou falhou. Dedupe por destinatário no Durable Object: quem já está `enviado` **não** recebe de novo.
+`25 14,22 * * 1-5` UTC → 11:25 e 19:25 em Brasília (UTC−3), disparado pelo cron do `dsb-auditor` (ver "Cron versionado"). Cobre o que o evento não enviou ou falhou. Dedupe por destinatário no Durable Object: quem já está `enviado` **não** recebe de novo.
 
 ## Teste isolado (sem fan-out)
 
@@ -70,7 +70,7 @@ A resposta `teste_isolado` com `enviados: 1` é aceite do serviço de push, não
 | Decisão | Onde vive | O deploy deste arquivo apaga? |
 |---|---|---|
 | Código e bindings | `workers/push-agenda/wrangler.jsonc` | Substitui o script e os bindings declarados |
-| Cron | `triggers.crons` em `workers/push-agenda/wrangler.jsonc`: `25 14,22 * * 1-5` | **Sim.** O deploy grava essa agenda. Remover a chave num deploy posterior apaga o cron. Não depende de `envio`, `PUSH_SEND` nem `fanout` |
+| Cron | `dsb-auditor` (`workers/auditor/wrangler.jsonc` no branch `cutover-prod`), que chama `CronAgenda.tick` pelo binding `PUSH_CRON` em 14:25 e 22:25 UTC, dias úteis. Aqui `triggers.crons` é `[]` | **Sim.** `[]` apaga qualquer cron deixado neste Worker. Não depende de `envio`, `PUSH_SEND` nem `fanout` |
 | Trava 1, `envio` | SQLite do Durable Object, via `POST /admin/envio` | Não. Padrão: chave ausente = desligado |
 | Trava 2, `PUSH_SEND` | Secret do Worker. Tem de ser exatamente `on` | Não, porque **não** está em `vars`. Não adicionar `vars.PUSH_SEND`: um `off` commitado passaria a pisar qualquer ativação em todo deploy |
 | Fan-out, `fanout` | SQLite, via `POST /admin/fanout` | Não. Padrão: ausente = desligado. Sem isto, cron e `POST /admin/tick` sem `somente` não enviam a ninguém |
@@ -84,13 +84,12 @@ Não apontar binding, KV, chave VAPID ou Durable Object para o Boa Nova do Dia. 
 
 ## Cron versionado
 
-A agenda ativa está em `workers/push-agenda/wrangler.jsonc`:
+Desde 10/12/2026 o `dsb-push` não tem cron próprio: a conta está no Workers Free (5 crons por conta) e o slot foi liberado para outro Worker. A agenda é a mesma, `CRON_DOCUMENTADO` = `25 14,22 * * 1-5`: 14:25 e 22:25 UTC, dias úteis, 11:25 e 19:25 em Brasília (UTC−3, sem horário de verão desde 2019).
 
-```jsonc
-"triggers": { "crons": ["25 14,22 * * 1-5"] }
-```
-
-É a mesma string de `CRON_DOCUMENTADO`: 14:25 e 22:25 UTC, dias úteis, 11:25 e 19:25 em Brasília (UTC−3, sem horário de verão desde 2019). O deploy deste arquivo liga o relógio. Não liga envio.
+- O `dsb-auditor` roda `15,25,30,50 10-22 * * *`. Nos ticks `:25` de 14h e 22h UTC, de segunda a sexta, chama `env.PUSH_CRON.tick(scheduledTime)`. `PUSH_CRON` é um service binding para o entrypoint nomeado `CronAgenda` deste Worker (`src/index.js`), que não é acessível pela internet. Os outros ticks `:25` e os de 22h saem sem fazer nada.
+- `CronAgenda.tick` faz o mesmo que o antigo `scheduled()`: `tick({ origem: 'cron', programado })` com o horário agendado do tick, então a janela de 20 minutos e o dedupe não mudam.
+- Em `workers/push-agenda/wrangler.jsonc`, `"triggers": { "crons": [] }`. Ordem do deploy: primeiro o `dsb-push` (apaga o cron dele e publica o entrypoint), depois o `dsb-auditor`.
+- Rollback (precisa de um slot de cron livre na conta): voltar `"crons": ["25 14,22 * * 1-5"]` aqui e tirar o minuto 25 do `dsb-auditor`.
 
 `envio`, `PUSH_SEND` e `fanout` continuam independentes e, enquanto estiverem off, o disparo do cron não manda notificação. `/admin/medir` ainda devolve `cronAtivoNoArquivo: false`: esse campo é um marcador fixo do código, anterior a esta chave. A fonte do cron é o `wrangler.jsonc`, não essa resposta.
 
