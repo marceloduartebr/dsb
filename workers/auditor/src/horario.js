@@ -21,3 +21,18 @@ export function slotDoTick(scheduledTime) {
 export function inicioDoDiaBrt(data) {
   return `${data}T00:00:00-03:00`;
 }
+
+/**
+ * What a tick of the shared cron is for. auditor: one of "15,30,50 10-21 * * *" (the queue push trigger runs,
+ * and the audit if it is a slot). push: one of "25 14,22 * * 1-5" (dsb-push's schedule). Anything else: null.
+ * All in UTC, like the cron itself.
+ */
+export function papelDoTick(scheduledTime) {
+  const d = new Date(Number(scheduledTime));
+  const min = d.getUTCMinutes();
+  const hora = d.getUTCHours();
+  const dia = d.getUTCDay();
+  if ([15, 30, 50].includes(min) && hora >= 10 && hora <= 21) return 'auditor';
+  if (min === 25 && (hora === 14 || hora === 22) && dia >= 1 && dia <= 5) return 'push';
+  return null;
+}
