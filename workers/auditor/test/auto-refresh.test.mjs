@@ -14,7 +14,7 @@ function montar({ salvo = null, url = 'https://x/panel', ocupado = false, respos
   const intervals = [];
   const ouvintes = {};
   const sel = { value: '0', blur() {}, addEventListener: (t, f) => (ouvintes[`sel:${t}`] = f) };
-  const nota = { textContent: '' };
+  const nota = { textContent: '', title: '', setAttribute() {}, removeAttribute() {} };
   const ida = { reload: 0, replace: null, pedidos: [] };
   const loc = { href: url, replace: (u) => { ida.reload++; ida.replace = u; } };
   const campos = [];
@@ -44,9 +44,10 @@ function montar({ salvo = null, url = 'https://x/panel', ocupado = false, respos
 }
 
 test('auto refresh: control on the panel, off by default', async () => {
-  const html = renderPainel(R);
-  assert.match(html, /<select id="auto-refresh"><option value="0">Off<\/option><option value="1">Every 1 min<\/option><option value="5">Every 5 min<\/option><option value="15">Every 15 min<\/option><\/select>/);
-  assert.match(renderPainel(null), /id="auto-refresh"/);
+  const html = renderPainel(R, { rodarAgora: true });
+  assert.match(html, /<div class="run-row"><form method="post" action="\/panel" class="rodar">[\s\S]*?<\/form><div class="auto"><span class="muted" id="auto-next" aria-live="off"><\/span><select id="auto-refresh" aria-label="Auto refresh" title="Auto refresh"><option value="0">Auto off<\/option><option value="1">Auto 1 min<\/option><option value="5">Auto 5 min<\/option><option value="15">Auto 15 min<\/option><\/select><\/div><\/div>/);
+  assert.match(renderPainel(null), /<div class="run-row"><div class="auto">/);
+  assert.match(renderPainel(R), /<div class="run-row"><div class="auto">/);
   const p = montar();
   assert.equal(p.sel.value, '0');
   await p.passa(60 * 60_000);
@@ -58,7 +59,8 @@ test('auto refresh: the saved choice reloads the page when due, and is remembere
   assert.equal(p.sel.value, '5');
   await p.passa(4 * 60_000);
   assert.equal(p.ida.reload, 0);
-  assert.match(p.nota.textContent, /^next in 1:00$/);
+  assert.match(p.nota.textContent, /^1:00$/);
+  assert.equal(p.nota.title, 'Next refresh in 1:00');
   await p.passa(60_000);
   assert.equal(p.ida.reload, 1);
   const q = montar();
@@ -76,17 +78,17 @@ test('auto refresh: waits while the page is hidden or in use, drops one-off flas
   const q = montar({ salvo: '1', ocupado: true });
   await q.passa(5 * 60_000);
   assert.equal(q.ida.reload, 0);
-  assert.equal(q.nota.textContent, 'waiting (page in use)');
+  assert.equal(q.nota.textContent, 'paused');
   const r = montar({ salvo: '1', url: 'https://x/audit?ok=Saved&sev=error#areas' });
   await r.passa(60_000);
   assert.equal(r.ida.replace, 'https://x/audit?sev=error&auto=1');
-  assert.equal(r.nota.textContent, 'refreshing…');
+  assert.equal(r.nota.textContent, '…');
   assert.deepEqual(r.ida.pedidos, ['https://x/audit?sev=error&auto=1']);
   const e = montar({ salvo: '1' });
   e.campos.push({ type: 'number', tagName: 'INPUT', value: '4', defaultValue: '3' });
   await e.passa(60_000);
   assert.equal(e.ida.reload, 0);
-  assert.equal(e.nota.textContent, 'waiting (page in use)');
+  assert.equal(e.nota.textContent, 'paused');
   e.campos[0].value = '3'; // edit undone: refresh resumes
   await e.passa(15_000);
   assert.equal(e.ida.reload, 1);
@@ -107,7 +109,7 @@ test('auto refresh: a failed check keeps the page and retries in 1 min', async (
     const p = montar({ salvo: '1', resposta });
     await p.passa(60_000);
     assert.equal(p.ida.reload, 0);
-    assert.equal(p.nota.textContent, 'could not refresh, retrying in 1 min');
+    assert.equal(p.nota.textContent, 'retry');
     assert.equal(p.ida.pedidos.length, 1);
     await p.passa(60_000);
     assert.equal(p.ida.pedidos.length, 2);
