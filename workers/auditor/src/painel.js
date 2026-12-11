@@ -42,7 +42,7 @@ function aplica(){var s=sel.sev.value,st=sel.stage.value,c=0;
  n.textContent=c+' shown';var u=new URL(location.href);
  ['sev','stage'].forEach(function(k){if(sel[k].value)u.searchParams.set(k,sel[k].value);else u.searchParams.delete(k);});
  u.searchParams.delete('run');u.searchParams.delete('ok');u.searchParams.delete('err');history.replaceState(null,'',u.pathname+u.search+u.hash);}
-sel.sev.addEventListener('change',aplica);sel.stage.addEventListener('change',aplica);aplica();
+function solta(){aplica();this.blur();}sel.sev.addEventListener('change',solta);sel.stage.addEventListener('change',solta);aplica();
 })();</script>`;
 
 const SEV_ORDER = { critical: 0, error: 1, warning: 2, info: 3 };
@@ -90,7 +90,7 @@ function itensArea(itens) {
     }
     const nBad = g.filter((x) => x.sev === 'bad').length;
     const rotulo = k === 'channel_overdue' ? 'Behind the blog' : k.replace(/_/g, ' ');
-    out.push(`<li class="grupo"><details><summary>${esc(rotulo)} ×${g.length}${nBad ? ` <span class="bad">${nBad} problem(s)</span>` : ''}</summary><ul class="lista">${g.map(itemHtml).join('')}</ul></details></li>`);
+    out.push(`<li class="grupo"><details data-k="${esc(k)}"><summary>${esc(rotulo)} ×${g.length}${nBad ? ` <span class="bad">${nBad} problem(s)</span>` : ''}</summary><ul class="lista">${g.map(itemHtml).join('')}</ul></details></li>`);
   }
   return `<ul class="lista">${out.join('')}</ul>`;
 }
@@ -259,6 +259,60 @@ addEventListener('touchcancel',function(){puxando=false;some();},{passive:true})
 addEventListener('pageshow',function(e){if(e.persisted){ocupado=false;some();}});
 })();</script>`;
 
+// Auto refresh (per device, localStorage like the theme): Off / 1 / 5 / 15 min. Reloads only while the page is
+// visible, online and idle (no form field focused or changed, no Resolve / Fix on X open); otherwise it waits and
+// retries every 15 s. It fetches the page first and only navigates to a real panel (else retries in 1 min). Keeps open areas/groups and the scroll position (an area that newly turned red opens), drops the
+// one-off ok/err/run parameters, and marks the reload ?auto=1 so STG's run-on-view does not run the audit for it.
+const AUTO_OPCOES = [0, 1, 5, 15];
+const AUTO_HTML = `<div class="auto"><label for="auto-refresh">Auto refresh</label> <select id="auto-refresh">${AUTO_OPCOES.map((m) => `<option value="${m}">${m ? `Every ${m} min` : 'Off'}</option>`).join('')}</select> <span class="muted" id="auto-next" aria-live="off"></span></div>`;
+const AUTO_JS = `<script>(function(){
+var s=document.getElementById('auto-refresh'),nota=document.getElementById('auto-next');if(!s)return;
+var K='dsb-auditor-auto',KS='dsb-auditor-auto-state',OPC=[${AUTO_OPCOES.join(',')}],min=0,due=0,espera=false,falha=false;
+try{min=parseInt(localStorage.getItem(K)||'0',10)||0;}catch(e){}
+if(OPC.indexOf(min)<0)min=0;s.value=String(min);
+try{var u0=new URL(location.href);if(u0.searchParams.has('auto')){u0.searchParams.delete('auto');history.replaceState(null,'',u0.pathname+u0.search+u0.hash);}}catch(e){}
+function ruim(d){return !!d.querySelector(':scope>summary .estado.bad');}
+function chave(d){if(d.id)return '#'+d.id;var n=d.querySelector(':scope>summary .area-nome');if(n)return 'a:'+n.textContent;
+ if(d.dataset&&d.dataset.k){var a=d.closest('details.area'),an=a&&a.querySelector(':scope>summary .area-nome');return 'g:'+(an?an.textContent:'')+':'+d.dataset.k;}return '';}
+try{var st=JSON.parse(sessionStorage.getItem(KS)||'null');sessionStorage.removeItem(KS);
+ if(st&&st.open&&Math.abs(Date.now()-(st.t||0))<60000){
+  document.querySelectorAll('main details').forEach(function(d){var k=chave(d);if(!k||!Object.prototype.hasOwnProperty.call(st.open,k))return;
+   if(d.classList.contains('area')&&d.open&&ruim(d)&&!(st.bad&&st.bad[k]))return;d.open=!!st.open[k];});
+  if(st.y)requestAnimationFrame(function(){scrollTo(0,st.y);});}}catch(e){}
+function editado(){var fs=document.querySelectorAll('main form input,main form textarea,main form select');
+ for(var i=0;i<fs.length;i++){var f=fs[i];if(f.type==='hidden')continue;
+  if(f.tagName==='SELECT'){var d0=0;for(var j=0;j<f.options.length;j++)if(f.options[j].defaultSelected){d0=j;break;}if(f.selectedIndex!==d0)return true;}
+  else if(f.type==='checkbox'||f.type==='radio'){if(f.checked!==f.defaultChecked)return true;}
+  else if(f.value!==f.defaultValue)return true;}return false;}
+function ocupado(){if(document.hidden||navigator.onLine===false)return true;
+ var a=document.activeElement;if(a&&a.closest&&a.closest('form')&&a.matches('input,textarea,select'))return true;
+ return editado()||!!document.querySelector('details.resolver[open],.ptr');}
+function agenda(){espera=false;falha=false;due=min?Date.now()+min*60000:0;mostra();}
+function mostra(){if(!nota)return;if(!min){nota.textContent='';return;}
+ if(due===Infinity){nota.textContent='refreshing…';return;}
+ if(espera){nota.textContent='waiting (page in use)';return;}
+ if(falha){nota.textContent='could not refresh, retrying in 1 min';return;}
+ var r=Math.max(0,Math.ceil((due-Date.now())/1000));
+ nota.textContent='next in '+Math.floor(r/60)+':'+('0'+r%60).slice(-2);}
+function vai(){var u=new URL(location.href);['ok','err','run'].forEach(function(k){u.searchParams.delete(k);});u.searchParams.set('auto','1');u.hash='';
+ due=Infinity;mostra();
+ function erro(){espera=false;falha=true;due=Date.now()+60000;mostra();}
+ // Fetch first: a failed answer (5xx, Access sign-in, offline) would leave a page with no auto refresh.
+ fetch(u.href,{credentials:'same-origin',cache:'no-store',redirect:'error'}).then(function(r){
+  if(!r.ok||(r.headers.get('content-type')||'').indexOf('text/html')<0)return erro();
+  return r.text().then(function(t){if(t.indexOf('id="auto-refresh"')<0)return erro();
+   var open={},bad={};document.querySelectorAll('main details').forEach(function(d){var k=chave(d);if(k){open[k]=d.open;if(d.classList.contains('area'))bad[k]=ruim(d);}});
+   try{sessionStorage.setItem(KS,JSON.stringify({open:open,bad:bad,y:window.scrollY||0,t:Date.now()}));}catch(e){}
+   location.replace(u.href);
+   setTimeout(function(){if(due===Infinity)agenda();},120000);});
+ }).catch(erro);}
+function tick(){if(!min||due===Infinity)return;if(Date.now()>=due){if(ocupado()){espera=true;due=Date.now()+15000;mostra();return;}espera=false;vai();return;}mostra();}
+s.addEventListener('change',function(){min=parseInt(s.value,10)||0;try{localStorage.setItem(K,String(min));}catch(e){}agenda();s.blur();});
+document.addEventListener('visibilitychange',function(){if(!document.hidden)tick();});
+addEventListener('pageshow',function(e){if(e.persisted)agenda();});
+agenda();setInterval(tick,1000);
+})();</script>`;
+
 const RODAPE_JS = `<script>(function(){var b=document.getElementById('tema');if(!b)return;b.addEventListener('click',function(){var r=document.documentElement;var a=r.dataset.tema||(matchMedia('(prefers-color-scheme: light)').matches?'claro':'escuro');var n=a==='claro'?'escuro':'claro';r.dataset.tema=n;try{localStorage.setItem('dsb-auditor-tema',n);}catch(e){}});})();</script>`;
 
 function abas(atual) {
@@ -353,8 +407,8 @@ function flashHtml(flash) {
 function renderPainelPt(ultimo, { ultimoAlerta = null, ambiente = '', flash = null, fonte = '', limites = null, agenda = null, agora = new Date(), rodarAgora = false } = {}) {
   if (!ultimo) {
     return `${cabeca('DSB Auditor', ambiente, fonte)}
-<main>${abas('auditoria')}<div class="titulo"><h1>Audit panel</h1></div>${flashHtml(flash)}<section class="card"><p class="muted">No run yet.</p>${rodarAgora ? rodarHtml() : ''}</section></main>
-${RODAPE_JS}${PTR_JS}</body></html>`;
+<main>${abas('auditoria')}<div class="titulo"><h1>Audit panel</h1></div>${flashHtml(flash)}<section class="card"><p class="muted">No run yet.</p>${rodarAgora ? rodarHtml() : ''}${AUTO_HTML}</section></main>
+${RODAPE_JS}${PTR_JS}${AUTO_JS}</body></html>`;
   }
   const areas = montarAreas(ultimo);
   const nP = problemasDasAreas(areas).length;
@@ -380,6 +434,7 @@ ${RODAPE_JS}${PTR_JS}</body></html>`;
       <div class="status">${statusGeral}</div>
     </div>
     ${rodarAgora ? rodarHtml() : ''}
+    ${AUTO_HTML}
   </section>
 
   <section class="card" id="areas">
@@ -402,7 +457,7 @@ ${RODAPE_JS}${PTR_JS}</body></html>`;
 
   <footer class="muted">${esc(ultimoAlertaLinha(ultimoAlerta))} · phone alerts ${esc((ultimo.flags && ultimo.flags.alertas) || 'off')} · subrequests of the last run: ${esc(ultimo.subrequests?.usadas ?? '—')}/${esc(ultimo.subrequests?.orcamento ?? '—')}</footer>
 </main>
-${RODAPE_JS}${PTR_JS}
+${RODAPE_JS}${PTR_JS}${AUTO_JS}
 </body>
 </html>`;
 }
@@ -429,6 +484,7 @@ details.area>summary .area-nome::after{content:"▸";margin-left:.35rem;color:va
 .btn-sec{min-height:44px;padding:0 16px;border:1px solid var(--border);border-radius:10px;background:var(--bg2);color:var(--fg);font:500 15px "IBM Plex Sans",ui-sans-serif,system-ui,sans-serif;cursor:pointer}
 .resolver-form button{min-height:40px}
 .rodar{margin-top:.8rem;display:flex;align-items:center;gap:.75rem;flex-wrap:wrap}
+.auto{margin-top:.8rem;display:flex;align-items:center;gap:.6rem;flex-wrap:wrap}.auto select{min-height:40px;padding:4px 8px;border:1px solid var(--border);border-radius:8px;background:var(--bg2);color:var(--fg);font:inherit;font-size:16px}#auto-next{font-size:14px;font-variant-numeric:tabular-nums}
 :root{color-scheme:dark;--bg:#0b0e13;--bg2:#10141b;--card:#171c25;--border:#2a3140;--bs:#232a36;--fg:#eef1f6;--muted:#9aa3b2;--faint:#6b7382;--gold:#d4a054;--gold-dim:#3a2e1a;--ok:#7dcca3;--ok-dim:#173226;--bad:#e59a9a;--bad-dim:#2a1818;--warn:#e8c15a;--warn-dim:#33290f;--glow:rgba(212,160,84,.08)}
 :root[data-tema="claro"]{color-scheme:light;--bg:#f6f4ef;--bg2:#efece5;--card:#ffffff;--border:#ddd8cc;--bs:#e7e3da;--fg:#1a1f29;--muted:#545c6b;--faint:#7a8191;--gold:#9a6a1f;--gold-dim:#f4ead8;--ok:#1f7a4f;--ok-dim:#e2f3ea;--bad:#b23b3b;--bad-dim:#f8e6e6;--warn:#8a6200;--warn-dim:#fbf0cf;--glow:rgba(154,106,31,.07)}
 @media (prefers-color-scheme:light){:root:not([data-tema="escuro"]){color-scheme:light;--bg:#f6f4ef;--bg2:#efece5;--card:#ffffff;--border:#ddd8cc;--bs:#e7e3da;--fg:#1a1f29;--muted:#545c6b;--faint:#7a8191;--gold:#9a6a1f;--gold-dim:#f4ead8;--ok:#1f7a4f;--ok-dim:#e2f3ea;--bad:#b23b3b;--bad-dim:#f8e6e6;--warn:#8a6200;--warn-dim:#fbf0cf;--glow:rgba(154,106,31,.07)}}
