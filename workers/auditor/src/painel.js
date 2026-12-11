@@ -42,7 +42,7 @@ function aplica(){var s=sel.sev.value,st=sel.stage.value,c=0;
  n.textContent=c+' shown';var u=new URL(location.href);
  ['sev','stage'].forEach(function(k){if(sel[k].value)u.searchParams.set(k,sel[k].value);else u.searchParams.delete(k);});
  u.searchParams.delete('run');u.searchParams.delete('ok');u.searchParams.delete('err');history.replaceState(null,'',u.pathname+u.search+u.hash);}
-sel.sev.addEventListener('change',aplica);sel.stage.addEventListener('change',aplica);aplica();
+function solta(){aplica();this.blur();}sel.sev.addEventListener('change',solta);sel.stage.addEventListener('change',solta);aplica();
 })();</script>`;
 
 const SEV_ORDER = { critical: 0, error: 1, warning: 2, info: 3 };
@@ -260,7 +260,7 @@ addEventListener('pageshow',function(e){if(e.persisted){ocupado=false;some();}})
 })();</script>`;
 
 // Auto refresh (per device, localStorage like the theme): Off / 1 / 5 / 15 min. Reloads only while the page is
-// visible, online and idle (no field focused, no form changed, no Resolve / Fix on X open); otherwise it waits and
+// visible, online and idle (no form field focused or changed, no Resolve / Fix on X open); otherwise it waits and
 // retries every 15 s. It fetches the page first and only navigates to a real panel (else retries in 1 min). Keeps open areas/groups and the scroll position (an area that newly turned red opens), drops the
 // one-off ok/err/run parameters, and marks the reload ?auto=1 so STG's run-on-view does not run the audit for it.
 const AUTO_OPCOES = [0, 1, 5, 15];
@@ -285,7 +285,7 @@ function editado(){var fs=document.querySelectorAll('main form input,main form t
   else if(f.type==='checkbox'||f.type==='radio'){if(f.checked!==f.defaultChecked)return true;}
   else if(f.value!==f.defaultValue)return true;}return false;}
 function ocupado(){if(document.hidden||navigator.onLine===false)return true;
- var a=document.activeElement;if(a&&a.closest&&a.closest('main')&&a.matches('input,textarea,select'))return true;
+ var a=document.activeElement;if(a&&a.closest&&a.closest('form')&&a.matches('input,textarea,select'))return true;
  return editado()||!!document.querySelector('details.resolver[open],.ptr');}
 function agenda(){espera=false;falha=false;due=min?Date.now()+min*60000:0;mostra();}
 function mostra(){if(!nota)return;if(!min){nota.textContent='';return;}
@@ -304,7 +304,7 @@ function vai(){var u=new URL(location.href);['ok','err','run'].forEach(function(
    var open={},bad={};document.querySelectorAll('main details').forEach(function(d){var k=chave(d);if(k){open[k]=d.open;if(d.classList.contains('area'))bad[k]=ruim(d);}});
    try{sessionStorage.setItem(KS,JSON.stringify({open:open,bad:bad,y:window.scrollY||0,t:Date.now()}));}catch(e){}
    location.replace(u.href);
-   setTimeout(function(){if(due===Infinity)agenda();},30000);});
+   setTimeout(function(){if(due===Infinity)agenda();},120000);});
  }).catch(erro);}
 function tick(){if(!min||due===Infinity)return;if(Date.now()>=due){if(ocupado()){espera=true;due=Date.now()+15000;mostra();return;}espera=false;vai();return;}mostra();}
 s.addEventListener('change',function(){min=parseInt(s.value,10)||0;try{localStorage.setItem(K,String(min));}catch(e){}agenda();s.blur();});
