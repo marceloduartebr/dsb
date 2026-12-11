@@ -72,7 +72,7 @@ test('auto refresh: waits while the page is hidden or in use, drops one-off flas
   const q = montar({ salvo: '1', ocupado: true });
   q.passa(5 * 60_000);
   assert.equal(q.ida.reload, 0);
-  assert.equal(q.nota.textContent, 'next in 0:15');
+  assert.equal(q.nota.textContent, 'waiting (page in use)');
   const r = montar({ salvo: '1', url: 'https://x/audit?ok=Saved&sev=error#areas' });
   r.passa(60_000);
   assert.equal(r.ida.replace, 'https://x/audit?sev=error&auto=1');
@@ -81,7 +81,18 @@ test('auto refresh: waits while the page is hidden or in use, drops one-off flas
   e.campos.push({ type: 'number', tagName: 'INPUT', value: '4', defaultValue: '3' });
   e.passa(60_000);
   assert.equal(e.ida.reload, 0);
+  assert.equal(e.nota.textContent, 'waiting (page in use)');
   e.campos[0].value = '3'; // edit undone: refresh resumes
   e.passa(15_000);
   assert.equal(e.ida.reload, 1);
+  // a Resolve select with no option marked selected shows its first option: not an edit
+  const sel = (idx, def) => ({ tagName: 'SELECT', type: 'select-one', selectedIndex: idx, options: [{ defaultSelected: def === 0 }, { defaultSelected: def === 1 }] });
+  const f = montar({ salvo: '1' });
+  f.campos.push(sel(0, -1));
+  f.passa(60_000);
+  assert.equal(f.ida.reload, 1);
+  const g = montar({ salvo: '1' });
+  g.campos.push(sel(1, -1));
+  g.passa(60_000);
+  assert.equal(g.ida.reload, 0);
 });
