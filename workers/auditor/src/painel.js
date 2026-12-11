@@ -259,6 +259,38 @@ addEventListener('touchcancel',function(){puxando=false;some();},{passive:true})
 addEventListener('pageshow',function(e){if(e.persisted){ocupado=false;some();}});
 })();</script>`;
 
+// Auto refresh (per device, localStorage like the theme): Off / 1 / 5 / 15 min. Reloads only while the page is
+// visible, online and idle (no field focused, no form edited, no Resolve / Fix on X open); otherwise it waits and
+// retries every 15 s. Keeps the open areas and the scroll position, and drops the one-off ok/err/run parameters.
+const AUTO_OPCOES = [0, 1, 5, 15];
+const AUTO_HTML = `<div class="auto"><label for="auto-refresh">Auto refresh</label> <select id="auto-refresh">${AUTO_OPCOES.map((m) => `<option value="${m}">${m ? `Every ${m} min` : 'Off'}</option>`).join('')}</select> <span class="muted" id="auto-next" aria-live="off"></span></div>`;
+const AUTO_JS = `<script>(function(){
+var s=document.getElementById('auto-refresh'),nota=document.getElementById('auto-next');if(!s)return;
+var K='dsb-auditor-auto',KS='dsb-auditor-auto-state',OPC=[${AUTO_OPCOES.join(',')}],min=0,due=0,sujo=false;
+try{min=parseInt(localStorage.getItem(K)||'0',10)||0;}catch(e){}
+if(OPC.indexOf(min)<0)min=0;s.value=String(min);
+function chave(d){if(d.id)return '#'+d.id;var n=d.querySelector(':scope>summary .area-nome');return n?'a:'+n.textContent:'';}
+try{var st=JSON.parse(sessionStorage.getItem(KS)||'null');sessionStorage.removeItem(KS);
+ if(st&&st.open){document.querySelectorAll('main details').forEach(function(d){var k=chave(d);if(k&&Object.prototype.hasOwnProperty.call(st.open,k))d.open=!!st.open[k];});}
+ if(st&&st.y)requestAnimationFrame(function(){scrollTo(0,st.y);});}catch(e){}
+document.addEventListener('input',function(e){if(e.target!==s&&e.target.closest&&e.target.closest('form'))sujo=true;});
+function ocupado(){if(document.hidden||navigator.onLine===false||sujo)return true;
+ var a=document.activeElement;if(a&&a!==s&&a.matches&&a.matches('input,textarea,select'))return true;
+ return !!document.querySelector('details.resolver[open],.ptr');}
+function agenda(){due=min?Date.now()+min*60000:0;mostra();}
+function mostra(){if(!nota)return;if(!min){nota.textContent='';return;}
+ var r=Math.max(0,Math.ceil((due-Date.now())/1000));
+ nota.textContent=r?'next in '+Math.floor(r/60)+':'+('0'+r%60).slice(-2):'waiting (page in use)';}
+function vai(){var open={};document.querySelectorAll('main details').forEach(function(d){var k=chave(d);if(k)open[k]=d.open;});
+ try{sessionStorage.setItem(KS,JSON.stringify({open:open,y:window.scrollY||0}));}catch(e){}
+ var u=new URL(location.href);['ok','err','run'].forEach(function(k){u.searchParams.delete(k);});
+ if(u.href===location.href)location.reload();else location.replace(u.href);}
+function tick(){if(!min)return;if(Date.now()>=due){if(ocupado()){due=Date.now()+15000;mostra();return;}due=Infinity;vai();return;}mostra();}
+s.addEventListener('change',function(){min=parseInt(s.value,10)||0;try{localStorage.setItem(K,String(min));}catch(e){}agenda();s.blur();});
+document.addEventListener('visibilitychange',function(){if(!document.hidden)tick();});
+agenda();setInterval(tick,1000);
+})();</script>`;
+
 const RODAPE_JS = `<script>(function(){var b=document.getElementById('tema');if(!b)return;b.addEventListener('click',function(){var r=document.documentElement;var a=r.dataset.tema||(matchMedia('(prefers-color-scheme: light)').matches?'claro':'escuro');var n=a==='claro'?'escuro':'claro';r.dataset.tema=n;try{localStorage.setItem('dsb-auditor-tema',n);}catch(e){}});})();</script>`;
 
 function abas(atual) {
@@ -353,8 +385,8 @@ function flashHtml(flash) {
 function renderPainelPt(ultimo, { ultimoAlerta = null, ambiente = '', flash = null, fonte = '', limites = null, agenda = null, agora = new Date(), rodarAgora = false } = {}) {
   if (!ultimo) {
     return `${cabeca('DSB Auditor', ambiente, fonte)}
-<main>${abas('auditoria')}<div class="titulo"><h1>Audit panel</h1></div>${flashHtml(flash)}<section class="card"><p class="muted">No run yet.</p>${rodarAgora ? rodarHtml() : ''}</section></main>
-${RODAPE_JS}${PTR_JS}</body></html>`;
+<main>${abas('auditoria')}<div class="titulo"><h1>Audit panel</h1></div>${flashHtml(flash)}<section class="card"><p class="muted">No run yet.</p>${rodarAgora ? rodarHtml() : ''}${AUTO_HTML}</section></main>
+${RODAPE_JS}${PTR_JS}${AUTO_JS}</body></html>`;
   }
   const areas = montarAreas(ultimo);
   const nP = problemasDasAreas(areas).length;
@@ -380,6 +412,7 @@ ${RODAPE_JS}${PTR_JS}</body></html>`;
       <div class="status">${statusGeral}</div>
     </div>
     ${rodarAgora ? rodarHtml() : ''}
+    ${AUTO_HTML}
   </section>
 
   <section class="card" id="areas">
@@ -402,7 +435,7 @@ ${RODAPE_JS}${PTR_JS}</body></html>`;
 
   <footer class="muted">${esc(ultimoAlertaLinha(ultimoAlerta))} · phone alerts ${esc((ultimo.flags && ultimo.flags.alertas) || 'off')} · subrequests of the last run: ${esc(ultimo.subrequests?.usadas ?? '—')}/${esc(ultimo.subrequests?.orcamento ?? '—')}</footer>
 </main>
-${RODAPE_JS}${PTR_JS}
+${RODAPE_JS}${PTR_JS}${AUTO_JS}
 </body>
 </html>`;
 }
@@ -429,6 +462,7 @@ details.area>summary .area-nome::after{content:"▸";margin-left:.35rem;color:va
 .btn-sec{min-height:44px;padding:0 16px;border:1px solid var(--border);border-radius:10px;background:var(--bg2);color:var(--fg);font:500 15px "IBM Plex Sans",ui-sans-serif,system-ui,sans-serif;cursor:pointer}
 .resolver-form button{min-height:40px}
 .rodar{margin-top:.8rem;display:flex;align-items:center;gap:.75rem;flex-wrap:wrap}
+.auto{margin-top:.8rem;display:flex;align-items:center;gap:.6rem;flex-wrap:wrap}.auto select{min-height:40px;padding:4px 8px;border:1px solid var(--border);border-radius:8px;background:var(--bg2);color:var(--fg);font:inherit;font-size:16px}#auto-next{font-size:14px;font-variant-numeric:tabular-nums}
 :root{color-scheme:dark;--bg:#0b0e13;--bg2:#10141b;--card:#171c25;--border:#2a3140;--bs:#232a36;--fg:#eef1f6;--muted:#9aa3b2;--faint:#6b7382;--gold:#d4a054;--gold-dim:#3a2e1a;--ok:#7dcca3;--ok-dim:#173226;--bad:#e59a9a;--bad-dim:#2a1818;--warn:#e8c15a;--warn-dim:#33290f;--glow:rgba(212,160,84,.08)}
 :root[data-tema="claro"]{color-scheme:light;--bg:#f6f4ef;--bg2:#efece5;--card:#ffffff;--border:#ddd8cc;--bs:#e7e3da;--fg:#1a1f29;--muted:#545c6b;--faint:#7a8191;--gold:#9a6a1f;--gold-dim:#f4ead8;--ok:#1f7a4f;--ok-dim:#e2f3ea;--bad:#b23b3b;--bad-dim:#f8e6e6;--warn:#8a6200;--warn-dim:#fbf0cf;--glow:rgba(154,106,31,.07)}
 @media (prefers-color-scheme:light){:root:not([data-tema="escuro"]){color-scheme:light;--bg:#f6f4ef;--bg2:#efece5;--card:#ffffff;--border:#ddd8cc;--bs:#e7e3da;--fg:#1a1f29;--muted:#545c6b;--faint:#7a8191;--gold:#9a6a1f;--gold-dim:#f4ead8;--ok:#1f7a4f;--ok-dim:#e2f3ea;--bad:#b23b3b;--bad-dim:#f8e6e6;--warn:#8a6200;--warn-dim:#fbf0cf;--glow:rgba(154,106,31,.07)}}

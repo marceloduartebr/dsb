@@ -1,0 +1,78 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { renderPainel } from '../src/painel.js';
+
+const R = { em: '2026-11-10T22:15:00Z', dataBrt: '2026-11-10', horaBrt: '19:15', slot: '19:15', ok: true, problemas: [], flags: {} };
+
+const autoJs = (html) => [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]).find((s) => s.includes('dsb-auditor-auto'));
+
+/** Runs the auto refresh script against a tiny fake page; returns hooks to drive it. */
+function montar({ salvo = null, url = 'https://x/panel', ocupado = false } = {}) {
+  const store = new Map(salvo == null ? [] : [['dsb-auditor-auto', salvo]]);
+  const sess = new Map();
+  let agora = 1_000_000;
+  const intervals = [];
+  const ouvintes = {};
+  const sel = { value: '0', blur() {}, addEventListener: (t, f) => (ouvintes[`sel:${t}`] = f) };
+  const nota = { textContent: '' };
+  const ida = { reload: 0, replace: null };
+  const loc = { href: url, reload: () => ida.reload++, replace: (u) => (ida.replace = u) };
+  const doc = {
+    hidden: false,
+    activeElement: null,
+    getElementById: (id) => (id === 'auto-refresh' ? sel : id === 'auto-next' ? nota : null),
+    querySelectorAll: () => [],
+    querySelector: (q) => (ocupado && q.includes('details.resolver[open]') ? {} : null),
+    addEventListener: (t, f) => (ouvintes[`doc:${t}`] = f),
+  };
+  const DateF = { now: () => agora };
+  const fn = new Function('document', 'localStorage', 'sessionStorage', 'location', 'navigator', 'Date', 'setInterval', 'requestAnimationFrame', 'scrollTo', 'window', 'URL', autoJs(renderPainel(R)));
+  fn(doc,
+    { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, v) },
+    { getItem: (k) => (sess.has(k) ? sess.get(k) : null), setItem: (k, v) => sess.set(k, v), removeItem: (k) => sess.delete(k) },
+    loc, { onLine: true }, DateF, (f) => intervals.push(f), (f) => f(), () => {}, { scrollY: 0 }, URL);
+  return {
+    sel, nota, ida, store, doc,
+    passa(ms) { agora += ms; intervals.forEach((f) => f()); },
+    muda(v) { sel.value = v; ouvintes['sel:change'](); },
+  };
+}
+
+test('auto refresh: control on the panel, off by default', () => {
+  const html = renderPainel(R);
+  assert.match(html, /<select id="auto-refresh"><option value="0">Off<\/option><option value="1">Every 1 min<\/option><option value="5">Every 5 min<\/option><option value="15">Every 15 min<\/option><\/select>/);
+  assert.match(renderPainel(null), /id="auto-refresh"/);
+  const p = montar();
+  assert.equal(p.sel.value, '0');
+  p.passa(60 * 60_000);
+  assert.equal(p.ida.reload, 0);
+});
+
+test('auto refresh: the saved choice reloads the page when due, and is remembered on change', () => {
+  const p = montar({ salvo: '5' });
+  assert.equal(p.sel.value, '5');
+  p.passa(4 * 60_000);
+  assert.equal(p.ida.reload, 0);
+  assert.match(p.nota.textContent, /^next in 1:00$/);
+  p.passa(60_000);
+  assert.equal(p.ida.reload, 1);
+  const q = montar();
+  q.muda('1');
+  assert.equal(q.store.get('dsb-auditor-auto'), '1');
+  q.passa(60_000);
+  assert.equal(q.ida.reload, 1);
+});
+
+test('auto refresh: waits while the page is hidden or in use, drops one-off flash parameters', () => {
+  const p = montar({ salvo: '1' });
+  p.doc.hidden = true;
+  p.passa(5 * 60_000);
+  assert.equal(p.ida.reload, 0);
+  const q = montar({ salvo: '1', ocupado: true });
+  q.passa(5 * 60_000);
+  assert.equal(q.ida.reload, 0);
+  assert.equal(q.nota.textContent, 'next in 0:15');
+  const r = montar({ salvo: '1', url: 'https://x/audit?ok=Saved&sev=error' });
+  r.passa(60_000);
+  assert.equal(r.ida.replace, 'https://x/audit?sev=error');
+});
