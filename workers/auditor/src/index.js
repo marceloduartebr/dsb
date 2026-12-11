@@ -197,8 +197,8 @@ export async function tratar(request, env, ctx, deps = {}) {
     let ultimo = await lerUltimo(env.DSB_AUDITOR);
     // STG has no cron (account cron limit): RUN_ON_VIEW=on runs the audit when the panel is opened
     // and the last run is older than 5 min (or ?run=1). Alerts stay off there (ALERTAS=off). The panel's auto refresh
-    // (?auto=1) only rereads, so an open tab does not become a cron.
-    if (env.RUN_ON_VIEW === 'on' && url.searchParams.get('auto') !== '1' && (!ultimo || url.searchParams.get('run') === '1' || Date.now() - Date.parse(ultimo.em) > 5 * 60_000)) {
+    // (?auto=1) only rereads once a run exists, so an open tab does not become a cron.
+    if (env.RUN_ON_VIEW === 'on' && (!ultimo || (url.searchParams.get('auto') !== '1' && (url.searchParams.get('run') === '1' || Date.now() - Date.parse(ultimo.em) > 5 * 60_000)))) {
       ultimo = await rodarAuditoria(env, { slot: 'view', ...deps });
       await dispararFilaPush(env); // STG stand-in for the cron tick: the queue's new-post alerts (needs the FILA binding)
     }

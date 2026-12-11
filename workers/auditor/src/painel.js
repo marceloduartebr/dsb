@@ -260,23 +260,24 @@ addEventListener('pageshow',function(e){if(e.persisted){ocupado=false;some();}})
 })();</script>`;
 
 // Auto refresh (per device, localStorage like the theme): Off / 1 / 5 / 15 min. Reloads only while the page is
-// visible, online and idle (no form field focused or changed, no Resolve / Fix on X open); otherwise it waits and
-// retries every 15 s. Keeps open areas/groups and the scroll position (an area that turned red stays open), drops the
+// visible, online and idle (no field focused, no form changed, no Resolve / Fix on X open); otherwise it waits and
+// retries every 15 s. It fetches the page first and only navigates to a real panel (else retries in 1 min). Keeps open areas/groups and the scroll position (an area that newly turned red opens), drops the
 // one-off ok/err/run parameters, and marks the reload ?auto=1 so STG's run-on-view does not run the audit for it.
 const AUTO_OPCOES = [0, 1, 5, 15];
 const AUTO_HTML = `<div class="auto"><label for="auto-refresh">Auto refresh</label> <select id="auto-refresh">${AUTO_OPCOES.map((m) => `<option value="${m}">${m ? `Every ${m} min` : 'Off'}</option>`).join('')}</select> <span class="muted" id="auto-next" aria-live="off"></span></div>`;
 const AUTO_JS = `<script>(function(){
 var s=document.getElementById('auto-refresh'),nota=document.getElementById('auto-next');if(!s)return;
-var K='dsb-auditor-auto',KS='dsb-auditor-auto-state',OPC=[${AUTO_OPCOES.join(',')}],min=0,due=0,espera=false;
+var K='dsb-auditor-auto',KS='dsb-auditor-auto-state',OPC=[${AUTO_OPCOES.join(',')}],min=0,due=0,espera=false,falha=false;
 try{min=parseInt(localStorage.getItem(K)||'0',10)||0;}catch(e){}
 if(OPC.indexOf(min)<0)min=0;s.value=String(min);
 try{var u0=new URL(location.href);if(u0.searchParams.has('auto')){u0.searchParams.delete('auto');history.replaceState(null,'',u0.pathname+u0.search+u0.hash);}}catch(e){}
+function ruim(d){return !!d.querySelector(':scope>summary .estado.bad');}
 function chave(d){if(d.id)return '#'+d.id;var n=d.querySelector(':scope>summary .area-nome');if(n)return 'a:'+n.textContent;
  if(d.dataset&&d.dataset.k){var a=d.closest('details.area'),an=a&&a.querySelector(':scope>summary .area-nome');return 'g:'+(an?an.textContent:'')+':'+d.dataset.k;}return '';}
 try{var st=JSON.parse(sessionStorage.getItem(KS)||'null');sessionStorage.removeItem(KS);
  if(st&&st.open&&Math.abs(Date.now()-(st.t||0))<60000){
   document.querySelectorAll('main details').forEach(function(d){var k=chave(d);if(!k||!Object.prototype.hasOwnProperty.call(st.open,k))return;
-   if(d.open&&d.classList.contains('area'))return;d.open=!!st.open[k];});
+   if(d.classList.contains('area')&&d.open&&ruim(d)&&!(st.bad&&st.bad[k]))return;d.open=!!st.open[k];});
   if(st.y)requestAnimationFrame(function(){scrollTo(0,st.y);});}}catch(e){}
 function editado(){var fs=document.querySelectorAll('main form input,main form textarea,main form select');
  for(var i=0;i<fs.length;i++){var f=fs[i];if(f.type==='hidden')continue;
@@ -284,19 +285,27 @@ function editado(){var fs=document.querySelectorAll('main form input,main form t
   else if(f.type==='checkbox'||f.type==='radio'){if(f.checked!==f.defaultChecked)return true;}
   else if(f.value!==f.defaultValue)return true;}return false;}
 function ocupado(){if(document.hidden||navigator.onLine===false)return true;
- var a=document.activeElement;if(a&&a.closest&&a.closest('form')&&a.matches('input,textarea,select'))return true;
+ var a=document.activeElement;if(a&&a.closest&&a.closest('main')&&a.matches('input,textarea,select'))return true;
  return editado()||!!document.querySelector('details.resolver[open],.ptr');}
-function agenda(){espera=false;due=min?Date.now()+min*60000:0;mostra();}
+function agenda(){espera=false;falha=false;due=min?Date.now()+min*60000:0;mostra();}
 function mostra(){if(!nota)return;if(!min){nota.textContent='';return;}
  if(due===Infinity){nota.textContent='refreshing…';return;}
  if(espera){nota.textContent='waiting (page in use)';return;}
+ if(falha){nota.textContent='could not refresh, retrying in 1 min';return;}
  var r=Math.max(0,Math.ceil((due-Date.now())/1000));
  nota.textContent='next in '+Math.floor(r/60)+':'+('0'+r%60).slice(-2);}
-function vai(){var open={};document.querySelectorAll('main details').forEach(function(d){var k=chave(d);if(k)open[k]=d.open;});
- try{sessionStorage.setItem(KS,JSON.stringify({open:open,y:window.scrollY||0,t:Date.now()}));}catch(e){}
- var u=new URL(location.href);['ok','err','run'].forEach(function(k){u.searchParams.delete(k);});u.searchParams.set('auto','1');u.hash='';
- due=Infinity;mostra();location.replace(u.href);
- setTimeout(function(){if(due===Infinity){try{sessionStorage.removeItem(KS);}catch(e){}agenda();}},30000);}
+function vai(){var u=new URL(location.href);['ok','err','run'].forEach(function(k){u.searchParams.delete(k);});u.searchParams.set('auto','1');u.hash='';
+ due=Infinity;mostra();
+ function erro(){espera=false;falha=true;due=Date.now()+60000;mostra();}
+ // Fetch first: a failed answer (5xx, Access sign-in, offline) would leave a page with no auto refresh.
+ fetch(u.href,{credentials:'same-origin',cache:'no-store',redirect:'error'}).then(function(r){
+  if(!r.ok||(r.headers.get('content-type')||'').indexOf('text/html')<0)return erro();
+  return r.text().then(function(t){if(t.indexOf('id="auto-refresh"')<0)return erro();
+   var open={},bad={};document.querySelectorAll('main details').forEach(function(d){var k=chave(d);if(k){open[k]=d.open;if(d.classList.contains('area'))bad[k]=ruim(d);}});
+   try{sessionStorage.setItem(KS,JSON.stringify({open:open,bad:bad,y:window.scrollY||0,t:Date.now()}));}catch(e){}
+   location.replace(u.href);
+   setTimeout(function(){if(due===Infinity)agenda();},30000);});
+ }).catch(erro);}
 function tick(){if(!min||due===Infinity)return;if(Date.now()>=due){if(ocupado()){espera=true;due=Date.now()+15000;mostra();return;}espera=false;vai();return;}mostra();}
 s.addEventListener('change',function(){min=parseInt(s.value,10)||0;try{localStorage.setItem(K,String(min));}catch(e){}agenda();s.blur();});
 document.addEventListener('visibilitychange',function(){if(!document.hidden)tick();});
