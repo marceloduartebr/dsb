@@ -90,7 +90,7 @@ function itensArea(itens) {
     }
     const nBad = g.filter((x) => x.sev === 'bad').length;
     const rotulo = k === 'channel_overdue' ? 'Behind the blog' : k.replace(/_/g, ' ');
-    out.push(`<li class="grupo"><details><summary>${esc(rotulo)} ×${g.length}${nBad ? ` <span class="bad">${nBad} problem(s)</span>` : ''}</summary><ul class="lista">${g.map(itemHtml).join('')}</ul></details></li>`);
+    out.push(`<li class="grupo"><details data-k="${esc(k)}"><summary>${esc(rotulo)} ×${g.length}${nBad ? ` <span class="bad">${nBad} problem(s)</span>` : ''}</summary><ul class="lista">${g.map(itemHtml).join('')}</ul></details></li>`);
   }
   return `<ul class="lista">${out.join('')}</ul>`;
 }
@@ -260,34 +260,46 @@ addEventListener('pageshow',function(e){if(e.persisted){ocupado=false;some();}})
 })();</script>`;
 
 // Auto refresh (per device, localStorage like the theme): Off / 1 / 5 / 15 min. Reloads only while the page is
-// visible, online and idle (no field focused, no form edited, no Resolve / Fix on X open); otherwise it waits and
-// retries every 15 s. Keeps the open areas and the scroll position, and drops the one-off ok/err/run parameters.
+// visible, online and idle (no form field focused or changed, no Resolve / Fix on X open); otherwise it waits and
+// retries every 15 s. Keeps open areas/groups and the scroll position (an area that turned red stays open), drops the
+// one-off ok/err/run parameters, and marks the reload ?auto=1 so STG's run-on-view does not run the audit for it.
 const AUTO_OPCOES = [0, 1, 5, 15];
 const AUTO_HTML = `<div class="auto"><label for="auto-refresh">Auto refresh</label> <select id="auto-refresh">${AUTO_OPCOES.map((m) => `<option value="${m}">${m ? `Every ${m} min` : 'Off'}</option>`).join('')}</select> <span class="muted" id="auto-next" aria-live="off"></span></div>`;
 const AUTO_JS = `<script>(function(){
 var s=document.getElementById('auto-refresh'),nota=document.getElementById('auto-next');if(!s)return;
-var K='dsb-auditor-auto',KS='dsb-auditor-auto-state',OPC=[${AUTO_OPCOES.join(',')}],min=0,due=0,sujo=false;
+var K='dsb-auditor-auto',KS='dsb-auditor-auto-state',OPC=[${AUTO_OPCOES.join(',')}],min=0,due=0;
 try{min=parseInt(localStorage.getItem(K)||'0',10)||0;}catch(e){}
 if(OPC.indexOf(min)<0)min=0;s.value=String(min);
-function chave(d){if(d.id)return '#'+d.id;var n=d.querySelector(':scope>summary .area-nome');return n?'a:'+n.textContent:'';}
+try{var u0=new URL(location.href);if(u0.searchParams.has('auto')){u0.searchParams.delete('auto');history.replaceState(null,'',u0.pathname+u0.search+u0.hash);}}catch(e){}
+function chave(d){if(d.id)return '#'+d.id;var n=d.querySelector(':scope>summary .area-nome');if(n)return 'a:'+n.textContent;
+ if(d.dataset&&d.dataset.k){var a=d.closest('details.area'),an=a&&a.querySelector(':scope>summary .area-nome');return 'g:'+(an?an.textContent:'')+':'+d.dataset.k;}return '';}
 try{var st=JSON.parse(sessionStorage.getItem(KS)||'null');sessionStorage.removeItem(KS);
- if(st&&st.open){document.querySelectorAll('main details').forEach(function(d){var k=chave(d);if(k&&Object.prototype.hasOwnProperty.call(st.open,k))d.open=!!st.open[k];});}
- if(st&&st.y)requestAnimationFrame(function(){scrollTo(0,st.y);});}catch(e){}
-document.addEventListener('input',function(e){if(e.target!==s&&e.target.closest&&e.target.closest('form'))sujo=true;});
-function ocupado(){if(document.hidden||navigator.onLine===false||sujo)return true;
- var a=document.activeElement;if(a&&a!==s&&a.matches&&a.matches('input,textarea,select'))return true;
- return !!document.querySelector('details.resolver[open],.ptr');}
+ if(st&&st.open&&Math.abs(Date.now()-(st.t||0))<60000){
+  document.querySelectorAll('main details').forEach(function(d){var k=chave(d);if(!k||!Object.prototype.hasOwnProperty.call(st.open,k))return;
+   if(d.open&&d.classList.contains('area'))return;d.open=!!st.open[k];});
+  if(st.y)requestAnimationFrame(function(){scrollTo(0,st.y);});}}catch(e){}
+function editado(){var fs=document.querySelectorAll('main form input,main form textarea,main form select');
+ for(var i=0;i<fs.length;i++){var f=fs[i];if(f.type==='hidden')continue;
+  if(f.tagName==='SELECT'){for(var j=0;j<f.options.length;j++)if(f.options[j].selected!==f.options[j].defaultSelected)return true;}
+  else if(f.type==='checkbox'||f.type==='radio'){if(f.checked!==f.defaultChecked)return true;}
+  else if(f.value!==f.defaultValue)return true;}return false;}
+function ocupado(){if(document.hidden||navigator.onLine===false)return true;
+ var a=document.activeElement;if(a&&a.closest&&a.closest('form')&&a.matches('input,textarea,select'))return true;
+ return editado()||!!document.querySelector('details.resolver[open],.ptr');}
 function agenda(){due=min?Date.now()+min*60000:0;mostra();}
 function mostra(){if(!nota)return;if(!min){nota.textContent='';return;}
+ if(due===Infinity){nota.textContent='refreshing…';return;}
  var r=Math.max(0,Math.ceil((due-Date.now())/1000));
  nota.textContent=r?'next in '+Math.floor(r/60)+':'+('0'+r%60).slice(-2):'waiting (page in use)';}
 function vai(){var open={};document.querySelectorAll('main details').forEach(function(d){var k=chave(d);if(k)open[k]=d.open;});
- try{sessionStorage.setItem(KS,JSON.stringify({open:open,y:window.scrollY||0}));}catch(e){}
- var u=new URL(location.href);['ok','err','run'].forEach(function(k){u.searchParams.delete(k);});
- if(u.href===location.href)location.reload();else location.replace(u.href);}
-function tick(){if(!min)return;if(Date.now()>=due){if(ocupado()){due=Date.now()+15000;mostra();return;}due=Infinity;vai();return;}mostra();}
+ try{sessionStorage.setItem(KS,JSON.stringify({open:open,y:window.scrollY||0,t:Date.now()}));}catch(e){}
+ var u=new URL(location.href);['ok','err','run'].forEach(function(k){u.searchParams.delete(k);});u.searchParams.set('auto','1');u.hash='';
+ due=Infinity;mostra();location.replace(u.href);
+ setTimeout(function(){if(due===Infinity){try{sessionStorage.removeItem(KS);}catch(e){}agenda();}},30000);}
+function tick(){if(!min||due===Infinity)return;if(Date.now()>=due){if(ocupado()){due=Date.now()+15000;mostra();return;}vai();return;}mostra();}
 s.addEventListener('change',function(){min=parseInt(s.value,10)||0;try{localStorage.setItem(K,String(min));}catch(e){}agenda();s.blur();});
 document.addEventListener('visibilitychange',function(){if(!document.hidden)tick();});
+addEventListener('pageshow',function(e){if(e.persisted)agenda();});
 agenda();setInterval(tick,1000);
 })();</script>`;
 

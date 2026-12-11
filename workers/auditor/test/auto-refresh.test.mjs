@@ -16,23 +16,24 @@ function montar({ salvo = null, url = 'https://x/panel', ocupado = false } = {})
   const sel = { value: '0', blur() {}, addEventListener: (t, f) => (ouvintes[`sel:${t}`] = f) };
   const nota = { textContent: '' };
   const ida = { reload: 0, replace: null };
-  const loc = { href: url, reload: () => ida.reload++, replace: (u) => (ida.replace = u) };
+  const loc = { href: url, replace: (u) => { ida.reload++; ida.replace = u; } };
+  const campos = [];
   const doc = {
     hidden: false,
     activeElement: null,
     getElementById: (id) => (id === 'auto-refresh' ? sel : id === 'auto-next' ? nota : null),
-    querySelectorAll: () => [],
+    querySelectorAll: (q) => (q.includes('form') ? campos : []),
     querySelector: (q) => (ocupado && q.includes('details.resolver[open]') ? {} : null),
     addEventListener: (t, f) => (ouvintes[`doc:${t}`] = f),
   };
   const DateF = { now: () => agora };
-  const fn = new Function('document', 'localStorage', 'sessionStorage', 'location', 'navigator', 'Date', 'setInterval', 'requestAnimationFrame', 'scrollTo', 'window', 'URL', autoJs(renderPainel(R)));
+  const fn = new Function('document', 'localStorage', 'sessionStorage', 'location', 'navigator', 'Date', 'setInterval', 'requestAnimationFrame', 'scrollTo', 'window', 'URL', 'history', 'setTimeout', 'addEventListener', autoJs(renderPainel(R)));
   fn(doc,
     { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, v) },
     { getItem: (k) => (sess.has(k) ? sess.get(k) : null), setItem: (k, v) => sess.set(k, v), removeItem: (k) => sess.delete(k) },
-    loc, { onLine: true }, DateF, (f) => intervals.push(f), (f) => f(), () => {}, { scrollY: 0 }, URL);
+    loc, { onLine: true }, DateF, (f) => intervals.push(f), (f) => f(), () => {}, { scrollY: 0 }, URL, { replaceState() {} }, () => {}, () => {});
   return {
-    sel, nota, ida, store, doc,
+    sel, nota, ida, store, doc, campos,
     passa(ms) { agora += ms; intervals.forEach((f) => f()); },
     muda(v) { sel.value = v; ouvintes['sel:change'](); },
   };
@@ -72,7 +73,15 @@ test('auto refresh: waits while the page is hidden or in use, drops one-off flas
   q.passa(5 * 60_000);
   assert.equal(q.ida.reload, 0);
   assert.equal(q.nota.textContent, 'next in 0:15');
-  const r = montar({ salvo: '1', url: 'https://x/audit?ok=Saved&sev=error' });
+  const r = montar({ salvo: '1', url: 'https://x/audit?ok=Saved&sev=error#areas' });
   r.passa(60_000);
-  assert.equal(r.ida.replace, 'https://x/audit?sev=error');
+  assert.equal(r.ida.replace, 'https://x/audit?sev=error&auto=1');
+  assert.equal(r.nota.textContent, 'refreshing…');
+  const e = montar({ salvo: '1' });
+  e.campos.push({ type: 'number', tagName: 'INPUT', value: '4', defaultValue: '3' });
+  e.passa(60_000);
+  assert.equal(e.ida.reload, 0);
+  e.campos[0].value = '3'; // edit undone: refresh resumes
+  e.passa(15_000);
+  assert.equal(e.ida.reload, 1);
 });
