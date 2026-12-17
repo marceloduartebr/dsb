@@ -10,7 +10,7 @@ export const AUDIT_SETTINGS = {
   linkedin_error_bdays: { default: 3, min: 1, max: 20, unit: 'business days', label: 'LinkedIn behind the blog: problem at' },
   x_warn_bdays: { default: 2, min: 1, max: 10, unit: 'business days', label: 'X behind the blog: warning at' },
   x_error_bdays: { default: 4, min: 1, max: 20, unit: 'business days', label: 'X behind the blog: problem at' },
-  stale_auto_burst_days: { default: 7, min: 0, max: 14, unit: 'days', label: 'Turn burst on by itself when that keeps posts from going stale, for up to (0 = never)' }
+  stale_auto_burst_days: { default: 7, min: 0, max: 14, unit: 'days', label: 'Auto burst so posts do not go stale: up to (0 = off)' }
 };
 const PAIRS = [['linkedin_warn_bdays', 'linkedin_error_bdays'], ['x_warn_bdays', 'x_error_bdays']];
 
