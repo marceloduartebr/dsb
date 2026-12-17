@@ -106,6 +106,7 @@ export function compose(rows) {
   }
   const stale = rows.filter((r) => r.kind === 'going_stale');
   if (stale.length) out.push({ ids: stale.map((r) => r.id), severity: 'info', tag: 'dsb-going-stale', title: stale.at(-1).title, body: stale.at(-1).body, url: '/flow#stale' });
+  for (const r of rows.filter((x) => x.kind === 'auto_burst')) out.push({ ids: [r.id], severity: 'info', tag: 'dsb-auto-burst', title: r.title, body: r.body, url: r.url });
   const issues = rows.filter((r) => r.kind === 'issue').sort((a, b) => (a.severity === 'critical' ? -1 : 0) - (b.severity === 'critical' ? -1 : 0));
   for (const r of issues.slice(0, 3)) out.push({ ids: [r.id], severity: r.severity, tag: `dsb-${r.dedup_key}`, title: r.title, body: r.body, url: r.url });
   if (issues.length > 3) out.push({ ids: issues.slice(3).map((r) => r.id), severity: 'error', tag: 'dsb-issues-more', title: `${issues.length - 3} more problems`, body: 'Open Audit for the list', url: '/audit' });

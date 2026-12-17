@@ -118,19 +118,52 @@ export async function getPlan(db, now = Date.now()) {
 /** PATCH /plan {plan, note}: only DSB Admin (the internal token) can change the plan. */
 export async function savePlan(db, body, session, now = Date.now()) {
   if (session.via !== 'internal') throw new ApiError(403, 'plan_admin_only', 'Only DSB Admin can change the publishing plan');
-  const plan = validatePlan(body && body.plan, now);
-  const text = JSON.stringify(plan);
-  const note = body && body.note ? String(body.note).slice(0, 200) : null;
-  await db.batch([
-    db.prepare("UPDATE publish_plan SET plan = ?1, updated_by = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = 1").bind(text, session.actor),
-    db.prepare('INSERT INTO publish_plan_log (plan, changed_by, note) VALUES (?1, ?2, ?3)').bind(text, session.actor, note)
-  ]);
+  // Optional if_updated_at (the updated_at the editor loaded): 409 when the plan changed since, e.g. an auto burst.
+  const ifAt = body && body.if_updated_at ? String(body.if_updated_at) : null;
+  if (!(await writePlan(db, validatePlan(body && body.plan, now), session.actor, body && body.note, ifAt))) {
+    throw new ApiError(409, 'plan_changed', 'The plan changed since it was loaded (maybe an auto burst); reload Flow and save again');
+  }
   return getPlan(db, now);
+}
+
+/**
+ * Stores an already validated plan and logs the change (Admin's saves and the stale guard's auto burst). With
+ * `ifUpdatedAt`, writes only if the plan was not changed since it was read; returns false when it was.
+ */
+export async function writePlan(db, plan, actor, note = null, ifUpdatedAt = null) {
+  const text = JSON.stringify(plan);
+  const n = note ? String(note).slice(0, 200) : null;
+  if (ifUpdatedAt == null) {
+    await db.batch([
+      db.prepare("UPDATE publish_plan SET plan = ?1, updated_by = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = 1").bind(text, actor),
+      db.prepare('INSERT INTO publish_plan_log (plan, changed_by, note) VALUES (?1, ?2, ?3)').bind(text, actor, n)
+    ]);
+    return true;
+  }
+  const row = await db
+    .prepare("UPDATE publish_plan SET plan = ?1, updated_by = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = 1 AND updated_at = ?3 RETURNING id")
+    .bind(text, actor, ifUpdatedAt)
+    .first();
+  if (!row) return false;
+  await db.prepare('INSERT INTO publish_plan_log (plan, changed_by, note) VALUES (?1, ?2, ?3)').bind(text, actor, n).run();
+  return true;
 }
 
 /** Caps and reserves in force at `now`: burst (while on, through the end of its `until` day in Brasília) multiplies
  *  the caps of its types and drops their reserve to 0. */
 export function effective(plan, now = Date.now()) {
+  // Depends only on the plan and the Brasília day: cached per plan object (the stale guard asks it many times).
+  let byDay = EFF_CACHE.get(plan);
+  if (!byDay) EFF_CACHE.set(plan, (byDay = new Map()));
+  const day = brtDateString(now);
+  if (!byDay.has(day)) byDay.set(day, computeEffective(plan, now));
+  return structuredCloneLite(byDay.get(day));
+}
+const EFF_CACHE = new WeakMap();
+/** Callers may change what they get back (pickRound spreads it); hand out copies of the rounds. */
+const structuredCloneLite = (e) => ({ ...e, burst_types: [...e.burst_types], rounds: Object.fromEntries(Object.entries(e.rounds).map(([k, r]) => [k, { ...r, ...(r.caps ? { caps: { ...r.caps }, reserve: { ...r.reserve } } : {}) }])) });
+
+function computeEffective(plan, now) {
   const b = plan.burst || {};
   const day = b.until ? burstDay(b.until) : null;
   const active = Boolean(b.on && day && brtDateString(now) <= day);
@@ -167,15 +200,24 @@ function brtDay(ms) {
 export function businessDaysSince(fromIso, now = Date.now()) {
   const start = Date.parse(fromIso);
   if (!Number.isFinite(start)) return 0;
+  const a = brtDay(start);
+  const b = brtDay(now);
+  const key = `${a}|${b}`;
+  const hit = BD_CACHE.get(key);
+  if (hit !== undefined) return hit;
   let n = 0;
-  for (let d = brtDay(start) + 86400000; d <= brtDay(now); d += 86400000) {
+  for (let d = a + 86400000; d <= b; d += 86400000) {
     const wd = new Date(d).getUTCDay();
     if (wd !== 0 && wd !== 6) n++;
   }
+  if (BD_CACHE.size > 5000) BD_CACHE.clear();
+  BD_CACHE.set(key, n);
   return n;
 }
+/** Day pairs already counted: the stale guard's look-ahead asks the same pairs many times. */
+const BD_CACHE = new Map();
 
-async function approvedWaiting(db) {
+export async function approvedWaiting(db) {
   const r = await db
     .prepare(
       `SELECT p.id, p.topic, p.type, p.country, p.priority, p.item_order, p.added_at, p.approved_at, p.image_source
@@ -233,7 +275,7 @@ async function blogPublishedWithout(db, channel) {
 }
 
 /** One round against the given lists (no database access), as GET /plan/round answers it. */
-function pickRound(plan, round, { waiting = [], linkedin = [], x = [] }, now) {
+export function pickRound(plan, round, { waiting = [], linkedin = [], x = [] }, now) {
   const eff = effective(plan, now);
   const rule = eff.rounds[round];
   const base = { round, effective: { burst_active: eff.burst_active, burst_until: eff.burst_until, ...rule } };
