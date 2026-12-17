@@ -26,6 +26,7 @@ const MAX_DAYS = 14;
 const QUIET_MIN = 90; // no action while a blog round may still be running (its picks are not in the queue yet)
 const MAX_ISSUES = 5;
 const HAND_OFF_MS = 12 * 3600 * 1000;
+const MAX_SIMS = 16;
 const FRESHEST_TRIES = 4; // a running freshest-first burst: lengths tried before switching it to oldest first
 export const GUARD_ACTOR = 'auto (stale guard)';
 const CHECK = 'stale_guard';
@@ -122,18 +123,19 @@ export function adviseBurst(plan, slots, waiting, now, maxDays = MAX_DAYS) {
   // Days 0..MAX_DAYS (until = today … today+14, the furthest end the plan accepts), never before a running burst's end.
   const first = eff.burst_active ? Math.max(0, Math.round((Date.parse(`${b.until}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86400000)) : 0;
   const last = Math.min(maxDays, MAX_DAYS);
+  let budget = MAX_SIMS; // CPU guard (Workers Free): each simulation replays ~45 rounds over the queue
   const works = (d, factor, ff) => {
+    if (budget-- <= 0) return false;
     const cand = { ...plan, burst: { on: true, until: addDays(today, d), types, factor, freshest_first: ff } };
     return simulate(cand, slots, waiting, now).lost.size === 0; // saves them without pushing another post past its limit
   };
-  const shortest = (factor, ff) => {
-    if (ff) {
-      // Freshest first is not monotonic (a longer burst keeps taking newer posts first): try the first few lengths.
-      for (let d = first; d <= Math.min(last, first + FRESHEST_TRIES - 1); d++) if (works(d, factor, true)) return d;
-      return null;
-    }
-    // Oldest first: a longer burst never publishes less, so search the shortest one by halves (CPU budget).
-    if (first > last || !works(last, factor, false)) return null;
+  const scan = (from, to, factor, ff) => {
+    for (let d = from; d <= to; d++) if (works(d, factor, ff)) return d;
+    return null;
+  };
+  const bisect = (factor) => {
+    // Oldest first: usually a longer burst publishes no less, so search the shortest one by halves.
+    if (!works(last, factor, false)) return null;
     let lo = first;
     let hi = last;
     while (lo < hi) {
@@ -143,8 +145,17 @@ export function adviseBurst(plan, slots, waiting, now, maxDays = MAX_DAYS) {
     }
     return lo;
   };
-  for (const [factor, ff] of factors.flatMap((f) => (freshest ? [[f, true], [f, false]] : [[f, false]]))) {
-    const lo = shortest(factor, ff);
+  // Cheapest tries first, then the slower fallbacks while the budget lasts: a running freshest-first burst keeps its
+  // order for a short extension (that order is not monotonic); the round total cap can make a long oldest-first burst
+  // fail where a shorter one works, hence the day-by-day scans.
+  const tries = [
+    ...(freshest ? [[f0, true, () => scan(first, Math.min(last, first + FRESHEST_TRIES - 1), f0, true)]] : []),
+    ...factors.map((f) => [f, false, () => bisect(f)]),
+    ...factors.map((f) => [f, false, () => scan(first, last - 1, f, false)])
+  ];
+  for (const [factor, ff, run] of tries) {
+    if (first > last) break;
+    const lo = run();
     if (lo === null) continue;
     const until = addDays(today, lo);
     out.fix = { until, days: lo + 1, types, factor, freshest_first: ff, extends: eff.burst_active };
@@ -172,22 +183,27 @@ function roundInFlight(slots, now) {
 }
 
 /**
- * Respect a person's burst-off: when a person turned burst off in the last 12 hours (any later edits included), the
- * guard only warns.
+ * Respect a person's burst choice: when a person changed the burst (on, off, end, types, factor, order) in the last
+ * 12 hours, the guard only warns. Turning off a burst that had already ended does not count (Admin saves an expired
+ * burst as off with any other edit).
  */
-async function turnedOffByHand(db, plan, now) {
-  if (plan.burst && plan.burst.on) return false;
+async function burstSetByHand(db, now) {
   try {
     const rows = (await db.prepare('SELECT plan, changed_by, changed_at FROM publish_plan_log ORDER BY id DESC LIMIT 30').all()).results || [];
-    const on = (r) => Boolean(JSON.parse(r.plan).burst?.on);
-    const wasActive = (r, at) => {
+    const burst = (r) => {
       const p = JSON.parse(r.plan);
-      return Boolean(p.burst && p.rounds && effective(p, at).burst_active);
+      const b = p.burst || {};
+      return { p, key: JSON.stringify([Boolean(b.on), b.on ? b.until : null, b.on ? [...(b.types || [])].sort() : null, b.on ? b.factor : null, b.on ? b.freshest_first !== false : null]) };
     };
     for (let i = 0; i + 1 < rows.length; i++) {
-      if (!(now - Date.parse(rows[i].changed_at) <= HAND_OFF_MS)) break;
-      // Only a burst still running at that moment counts (Admin saves an expired one as off).
-      if (rows[i].changed_by !== GUARD_ACTOR && !on(rows[i]) && wasActive(rows[i + 1], Date.parse(rows[i].changed_at))) return true;
+      const at = Date.parse(rows[i].changed_at);
+      if (!(now - at <= HAND_OFF_MS)) break;
+      if (rows[i].changed_by === GUARD_ACTOR) continue;
+      const cur = burst(rows[i]);
+      const prev = burst(rows[i + 1]);
+      if (cur.key === prev.key) continue;
+      const expiredOff = !cur.p.burst?.on && !(prev.p.rounds && effective(prev.p, at).burst_active);
+      if (!expiredOff) return true;
     }
     return false;
   } catch {
@@ -214,8 +230,8 @@ export async function staleGuard(db, now = Date.now(), { force = false } = {}) {
   const maxDays = (await auditSettings(db)).stale_auto_burst_days;
   const advice = adviseBurst(plan, slots, await approvedWaiting(db), now);
   const out = { at_risk: advice.at_risk.length, fix: advice.fix, applied: false, warnings: 0, closed: 0 };
-  const held = advice.fix && !covers(plan, advice.fix, now) ? await turnedOffByHand(db, plan, now) : false;
-  if (held) out.held = 'burst turned off by hand in the last 12 h';
+  const held = advice.fix && !covers(plan, advice.fix, now) ? await burstSetByHand(db, now) : false;
+  if (held) out.held = 'burst changed by hand in the last 12 h';
 
   let saved = new Set();
   if (advice.fix && maxDays > 0 && advice.fix.days <= maxDays && !held) {
@@ -237,7 +253,7 @@ export async function staleGuard(db, now = Date.now(), { force = false } = {}) {
     }
     saved = new Set(advice.at_risk.map((p) => p.id));
   } else {
-    const limit = held ? `Burst until ${dayLabel(advice.fix.until)} (${advice.fix.days} ${advice.fix.days === 1 ? 'day' : 'days'}, ${advice.fix.types.join(', ')}, x${advice.fix.factor}) is enough; not turned on by itself because burst was turned off by hand in the last 12 h` : advice.fix ? `Burst until ${dayLabel(advice.fix.until)} (${advice.fix.days} ${advice.fix.days === 1 ? 'day' : 'days'}, ${advice.fix.types.join(', ')}, x${advice.fix.factor}) is enough, above the auto limit of ${maxDays} ${maxDays === 1 ? 'day' : 'days'}: turn it on in Flow, or Publish now / Discard` : `Burst for up to ${MAX_DAYS} days is not enough: in Flow, Publish now or Discard, or raise the round caps`;
+    const limit = held ? `Burst until ${dayLabel(advice.fix.until)} (${advice.fix.days} ${advice.fix.days === 1 ? 'day' : 'days'}, ${advice.fix.types.join(', ')}, x${advice.fix.factor}) is enough; not changed by itself because the burst was set by hand in the last 12 h` : advice.fix ? `Burst until ${dayLabel(advice.fix.until)} (${advice.fix.days} ${advice.fix.days === 1 ? 'day' : 'days'}, ${advice.fix.types.join(', ')}, x${advice.fix.factor}) is enough, above the auto limit of ${maxDays} ${maxDays === 1 ? 'day' : 'days'}: turn it on in Flow, or Publish now / Discard` : `Burst for up to ${MAX_DAYS} days is not enough: in Flow, Publish now or Discard, or raise the round caps`;
     for (const p of advice.at_risk.slice(0, MAX_ISSUES)) {
       const summary = `Goes stale ${dayLabel(Date.parse(p.stale_at))} before any blog round picks it (${p.type}, limit ${plan.stale_business_days[p.type]} business days): ${p.topic}`;
       const row = await record(db, { fingerprint: `stale_risk:${p.id}`, source: 'health', check_name: CHECK, kind: 'stale_risk', severity: 'warning', stage: 'approval', post_id: p.id, summary, suggested_action: limit });
