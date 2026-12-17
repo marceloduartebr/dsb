@@ -149,6 +149,7 @@ test('stale guard: a burst turned off by hand in the last 12 h is not turned bac
   const log = (plan, by, at) => env.DB.prepare('INSERT INTO publish_plan_log (plan, changed_by, changed_at) VALUES (?1, ?2, ?3)').bind(JSON.stringify(plan), by, at).run();
   await log(on, 'marcelo@app', '2026-11-16T08:00:00.000Z');
   await log(off, 'marcelo@app', '2026-11-16T09:00:00.000Z');
+  await log({ ...off, stale_business_days: { ...off.stale_business_days, news: 6 } }, 'marcelo@app', '2026-11-16T09:10:00.000Z'); // a later edit
   await env.DB.prepare('UPDATE publish_plan SET plan = ?1 WHERE id = 1').bind(JSON.stringify(off)).run();
   const g = await staleGuard(env.DB, now);
   assert.equal(g.applied, false);

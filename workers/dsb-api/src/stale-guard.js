@@ -125,15 +125,21 @@ export function adviseBurst(plan, slots, waiting, now, maxDays = MAX_DAYS) {
     return simulate(cand, slots, waiting, now).lost.size === 0; // saves them without pushing another post past its limit
   };
   for (const factor of factors) {
-    if (first > last || !works(last, factor)) continue;
-    // A longer burst never publishes less, so search the shortest one by halves (few simulations: CPU budget).
-    let lo = first;
-    let hi = last;
-    while (lo < hi) {
-      const mid = Math.floor((lo + hi) / 2);
-      if (works(mid, factor)) hi = mid;
-      else lo = mid + 1;
+    let lo = null;
+    if (freshest) {
+      // Freshest first is not monotonic (a longer burst keeps taking newer posts first): try each length in turn.
+      for (let d = first; d <= last && lo === null; d++) if (works(d, factor)) lo = d;
+    } else if (first <= last && works(last, factor)) {
+      // Oldest first: a longer burst never publishes less, so search the shortest one by halves (CPU budget).
+      let hi = last;
+      lo = first;
+      while (lo < hi) {
+        const mid = Math.floor((lo + hi) / 2);
+        if (works(mid, factor)) hi = mid;
+        else lo = mid + 1;
+      }
     }
+    if (lo === null) continue;
     const until = addDays(today, lo);
     out.fix = { until, days: lo + 1, types, factor, freshest_first: freshest, extends: eff.burst_active };
     const what = `${eff.burst_active ? 'Extending burst' : 'Burst'} until ${dayLabel(until)} (${lo + 1} ${lo ? 'days' : 'day'}, ${types.join(', ')}, x${factor})`;
@@ -160,16 +166,19 @@ function roundInFlight(slots, now) {
 }
 
 /**
- * Respect a person's burst-off: when the newest plan change was a person's, made in the last 12 hours, and it turned
- * burst off, the guard only warns.
+ * Respect a person's burst-off: when a person turned burst off in the last 12 hours (any later edits included), the
+ * guard only warns.
  */
 async function turnedOffByHand(db, plan, now) {
   if (plan.burst && plan.burst.on) return false;
   try {
-    const rows = (await db.prepare('SELECT plan, changed_by, changed_at FROM publish_plan_log ORDER BY id DESC LIMIT 2').all()).results || [];
-    const [last, before] = rows;
-    if (!last || last.changed_by === GUARD_ACTOR || !(now - Date.parse(last.changed_at) <= HAND_OFF_MS)) return false;
-    return Boolean(before && JSON.parse(before.plan).burst?.on);
+    const rows = (await db.prepare('SELECT plan, changed_by, changed_at FROM publish_plan_log ORDER BY id DESC LIMIT 30').all()).results || [];
+    const on = (r) => Boolean(JSON.parse(r.plan).burst?.on);
+    for (let i = 0; i + 1 < rows.length; i++) {
+      if (!(now - Date.parse(rows[i].changed_at) <= HAND_OFF_MS)) break;
+      if (rows[i].changed_by !== GUARD_ACTOR && !on(rows[i]) && on(rows[i + 1])) return true;
+    }
+    return false;
   } catch {
     return false;
   }
@@ -208,7 +217,7 @@ export async function staleGuard(db, now = Date.now(), { force = false } = {}) {
       if (!(await writePlan(db, next, GUARD_ACTOR, note, readAt))) return { ...out, skipped: 'plan_changed_meanwhile' };
       if ((await pushSettings(db)).going_stale !== 'off') await enqueue(db, {
         kind: 'auto_burst',
-        dedup_key: `autoburst:${fix.until}:${fix.types.join('+')}:${fix.factor}`,
+        dedup_key: `autoburst:${new Date(now).toISOString()}`, // one push per change, even if the same burst comes back,
         title: `${fix.extends ? 'Burst extended' : 'Burst on'} until ${dayLabel(fix.until)}`,
         body: `So ${advice.at_risk.length} ${advice.at_risk.length === 1 ? 'post does' : 'posts do'} not go stale: ${ids}`,
         url: '/flow'
