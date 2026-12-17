@@ -118,14 +118,17 @@ export async function getPlan(db, now = Date.now()) {
 /** PATCH /plan {plan, note}: only DSB Admin (the internal token) can change the plan. */
 export async function savePlan(db, body, session, now = Date.now()) {
   if (session.via !== 'internal') throw new ApiError(403, 'plan_admin_only', 'Only DSB Admin can change the publishing plan');
-  const plan = validatePlan(body && body.plan, now);
-  const text = JSON.stringify(plan);
-  const note = body && body.note ? String(body.note).slice(0, 200) : null;
-  await db.batch([
-    db.prepare("UPDATE publish_plan SET plan = ?1, updated_by = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = 1").bind(text, session.actor),
-    db.prepare('INSERT INTO publish_plan_log (plan, changed_by, note) VALUES (?1, ?2, ?3)').bind(text, session.actor, note)
-  ]);
+  await writePlan(db, validatePlan(body && body.plan, now), session.actor, body && body.note);
   return getPlan(db, now);
+}
+
+/** Stores an already validated plan and logs the change (Admin's saves and the stale guard's auto burst). */
+export async function writePlan(db, plan, actor, note = null) {
+  const text = JSON.stringify(plan);
+  await db.batch([
+    db.prepare("UPDATE publish_plan SET plan = ?1, updated_by = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = 1").bind(text, actor),
+    db.prepare('INSERT INTO publish_plan_log (plan, changed_by, note) VALUES (?1, ?2, ?3)').bind(text, actor, note ? String(note).slice(0, 200) : null)
+  ]);
 }
 
 /** Caps and reserves in force at `now`: burst (while on, through the end of its `until` day in Brasília) multiplies
@@ -175,7 +178,7 @@ export function businessDaysSince(fromIso, now = Date.now()) {
   return n;
 }
 
-async function approvedWaiting(db) {
+export async function approvedWaiting(db) {
   const r = await db
     .prepare(
       `SELECT p.id, p.topic, p.type, p.country, p.priority, p.item_order, p.added_at, p.approved_at, p.image_source
@@ -233,7 +236,7 @@ async function blogPublishedWithout(db, channel) {
 }
 
 /** One round against the given lists (no database access), as GET /plan/round answers it. */
-function pickRound(plan, round, { waiting = [], linkedin = [], x = [] }, now) {
+export function pickRound(plan, round, { waiting = [], linkedin = [], x = [] }, now) {
   const eff = effective(plan, now);
   const rule = eff.rounds[round];
   const base = { round, effective: { burst_active: eff.burst_active, burst_until: eff.burst_until, ...rule } };

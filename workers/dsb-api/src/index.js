@@ -11,6 +11,7 @@ import { listCompetitors } from './competitors.js';
 import { getPlan, savePlan, planRound, planUpcoming, staleList, readPlan, publishNow } from './plan.js';
 import { listSchedule, saveSlot, runNow, claimRun, tick, linkJob, closeFireOfJob } from './schedule.js';
 import { getAuditSettings, saveAuditSettings } from './audit-settings.js';
+import { burstAdvice, staleGuard } from './stale-guard.js';
 import { flush, goingStalePush, getPushSettings, savePushSettings } from './push.js';
 import { weirWebhook, listInbox } from './xinbox.js';
 import { actOnX, followUp, ownHandle } from './xself.js';
@@ -39,6 +40,7 @@ import { actOnX, followUp, ownHandle } from './xself.js';
  *  GET   /plan/round?round=blog_morning    the posts this round publishes, in order, plus held and stale ones
  *  GET   /plan/upcoming                    the next run of every round, in time order, each without the posts earlier ones take
  *  GET   /plan/stale                       approved posts past the plan's business-day limit
+ *  GET   /plan/burst-advice                posts that go stale before a round picks them, and the burst that saves them
  *  POST  /plan/publish-now                 {post_id} DSB Admin only: marks the post high priority
  *  POST  /intake/requests                  {url, note} ad hoc link for the next intake run (X-23)
  *  GET   /intake/requests?status=open,claimed
@@ -172,6 +174,10 @@ async function dispatch({ route, db, url, body, id, session, env, parts }) {
       const at = q.get('at') ? Date.parse(q.get('at')) : Date.now();
       return { body: await planUpcoming(db, Number.isFinite(at) ? at : Date.now()) };
     }
+    case 'GET /plan/burst-advice': {
+      const at = q.get('at') ? Date.parse(q.get('at')) : Date.now();
+      return { body: await burstAdvice(db, Number.isFinite(at) ? at : Date.now()) };
+    }
     case 'GET /plan/stale':
       return { body: { items: await staleList(db, (await readPlan(db)).plan) } };
     case 'POST /plan/publish-now':
@@ -250,11 +256,12 @@ async function dispatch({ route, db, url, body, id, session, env, parts }) {
   }
 }
 
-/** One timer pass: start due slots, the daily going-stale push, then send due pushes. Never throws. */
+/** One timer pass: start due slots, the stale guard (auto burst), the daily going-stale push, then send due pushes. Never throws. */
 export async function timerPass(env, now = Date.now(), fetchFn = fetch) {
   const out = {};
   for (const [k, f] of [
     ['schedule', () => tick(env, now, fetchFn)],
+    ['stale_guard', () => staleGuard(env.DB, now)],
     ['going_stale', () => goingStalePush(env.DB, now, { readPlan, staleList })],
     ['push', () => flush(env, now)]
   ]) {

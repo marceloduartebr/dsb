@@ -36,7 +36,8 @@ const issueOf = async (call, stage, id) => (await call('GET', `/issues?stage=${s
 test('audit settings: defaults, bounds, warn <= error, internal only, who changed', async () => {
   const { call } = setup();
   const g = await call('GET', '/audit/settings');
-  assert.deepEqual(g.body.settings, { cover_grace_min: 30, linkedin_warn_bdays: 1, linkedin_error_bdays: 3, x_warn_bdays: 2, x_error_bdays: 4 });
+  assert.deepEqual(g.body.settings, { cover_grace_min: 30, linkedin_warn_bdays: 1, linkedin_error_bdays: 3, x_warn_bdays: 2, x_error_bdays: 4, stale_auto_burst_days: 7 });
+  assert.equal((await call('PATCH', '/audit/settings', { settings: { stale_auto_burst_days: 15 } }, { internal: true })).status, 422, 'auto burst at most 14 days');
   assert.equal(g.body.meta.cover_grace_min.max, 720);
   assert.equal((await call('PATCH', '/audit/settings', { settings: { cover_grace_min: 60 } })).status, 403, 'agents cannot change it');
   assert.equal((await call('PATCH', '/audit/settings', { settings: { cover_grace_min: 4 } }, { internal: true })).status, 422);
