@@ -152,6 +152,18 @@ export async function writePlan(db, plan, actor, note = null, ifUpdatedAt = null
 /** Caps and reserves in force at `now`: burst (while on, through the end of its `until` day in Brasília) multiplies
  *  the caps of its types and drops their reserve to 0. */
 export function effective(plan, now = Date.now()) {
+  // Depends only on the plan and the Brasília day: cached per plan object (the stale guard asks it many times).
+  let byDay = EFF_CACHE.get(plan);
+  if (!byDay) EFF_CACHE.set(plan, (byDay = new Map()));
+  const day = brtDateString(now);
+  if (!byDay.has(day)) byDay.set(day, computeEffective(plan, now));
+  return structuredCloneLite(byDay.get(day));
+}
+const EFF_CACHE = new WeakMap();
+/** Callers may change what they get back (pickRound spreads it); hand out copies of the rounds. */
+const structuredCloneLite = (e) => ({ ...e, burst_types: [...e.burst_types], rounds: Object.fromEntries(Object.entries(e.rounds).map(([k, r]) => [k, { ...r, ...(r.caps ? { caps: { ...r.caps }, reserve: { ...r.reserve } } : {}) }])) });
+
+function computeEffective(plan, now) {
   const b = plan.burst || {};
   const day = b.until ? burstDay(b.until) : null;
   const active = Boolean(b.on && day && brtDateString(now) <= day);
