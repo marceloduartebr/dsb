@@ -180,9 +180,14 @@ async function turnedOffByHand(db, plan, now) {
   try {
     const rows = (await db.prepare('SELECT plan, changed_by, changed_at FROM publish_plan_log ORDER BY id DESC LIMIT 30').all()).results || [];
     const on = (r) => Boolean(JSON.parse(r.plan).burst?.on);
+    const wasActive = (r, at) => {
+      const p = JSON.parse(r.plan);
+      return Boolean(p.burst && p.rounds && effective(p, at).burst_active);
+    };
     for (let i = 0; i + 1 < rows.length; i++) {
       if (!(now - Date.parse(rows[i].changed_at) <= HAND_OFF_MS)) break;
-      if (rows[i].changed_by !== GUARD_ACTOR && !on(rows[i]) && on(rows[i + 1])) return true;
+      // Only a burst still running at that moment counts (Admin saves an expired one as off).
+      if (rows[i].changed_by !== GUARD_ACTOR && !on(rows[i]) && wasActive(rows[i + 1], Date.parse(rows[i].changed_at))) return true;
     }
     return false;
   } catch {
@@ -193,7 +198,7 @@ async function turnedOffByHand(db, plan, now) {
 /** Does the running plan already cover this burst? */
 function covers(plan, fix, now) {
   const eff = effective(plan, now);
-  return eff.burst_active && plan.burst.until >= fix.until && plan.burst.factor >= fix.factor && fix.types.every((t) => plan.burst.types.includes(t));
+  return eff.burst_active && plan.burst.until >= fix.until && plan.burst.factor >= fix.factor && fix.types.every((t) => plan.burst.types.includes(t)) && (plan.burst.freshest_first !== false) === fix.freshest_first;
 }
 
 /**

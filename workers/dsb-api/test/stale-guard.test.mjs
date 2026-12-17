@@ -179,3 +179,16 @@ test('stale guard: no auto-burst push when the going-stale push is off', async (
   assert.equal((await staleGuard(env.DB, now)).applied, true);
   assert.equal(await env.DB.prepare("SELECT id FROM push_outbox WHERE kind = 'auto_burst'").first(), null);
 });
+
+test('stale guard: an expired burst saved as off by an Admin edit is not a hand burst-off; an order-only fix is applied', async () => {
+  const { env, call, many } = setup();
+  await many(6, 'vulnerability', '2026-11-12T12:00:00Z');
+  const p = (await call('GET', '/plan')).body.plan;
+  const expired = { ...p, burst: { on: true, until: '2026-11-13', types: ['incident'], factor: 2, freshest_first: true } };
+  const log = (plan, by, at) => env.DB.prepare('INSERT INTO publish_plan_log (plan, changed_by, changed_at) VALUES (?1, ?2, ?3)').bind(JSON.stringify(plan), by, at).run();
+  await log(expired, 'marcelo@app', '2026-11-12T08:00:00.000Z');
+  await log({ ...expired, burst: { ...expired.burst, on: false } }, 'marcelo@app', '2026-11-16T09:00:00.000Z');
+  const g = await staleGuard(env.DB, now);
+  assert.equal(g.held, undefined);
+  assert.equal(g.applied, true);
+});

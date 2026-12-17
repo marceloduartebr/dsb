@@ -256,14 +256,14 @@ async function dispatch({ route, db, url, body, id, session, env, parts }) {
   }
 }
 
-/** One timer pass: start due slots, the stale guard (auto burst), the daily going-stale push, then send due pushes. Never throws. */
+/** One timer pass: start due slots, the daily going-stale push, send due pushes, then the stale guard (auto burst). Never throws. */
 export async function timerPass(env, now = Date.now(), fetchFn = fetch) {
   const out = {};
   for (const [k, f] of [
     ['schedule', () => tick(env, now, fetchFn)],
-    ['stale_guard', () => staleGuard(env.DB, now)],
     ['going_stale', () => goingStalePush(env.DB, now, { readPlan, staleList })],
-    ['push', () => flush(env, now)]
+    ['push', () => flush(env, now)],
+    ['stale_guard', () => staleGuard(env.DB, now)] // last: its look-ahead is the CPU-heavy step; its push goes next pass
   ]) {
     try {
       out[k] = await f();
