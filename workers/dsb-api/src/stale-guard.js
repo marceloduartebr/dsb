@@ -26,6 +26,7 @@ const MAX_DAYS = 14;
 const QUIET_MIN = 90; // no action while a blog round may still be running (its picks are not in the queue yet)
 const MAX_ISSUES = 5;
 const HAND_OFF_MS = 12 * 3600 * 1000;
+const FRESHEST_TRIES = 4; // a running freshest-first burst: lengths tried before switching it to oldest first
 export const GUARD_ACTOR = 'auto (stale guard)';
 const CHECK = 'stale_guard';
 
@@ -115,34 +116,39 @@ export function adviseBurst(plan, slots, waiting, now, maxDays = MAX_DAYS) {
   const types = TYPES.filter((t) => (eff.burst_active && b.types.includes(t)) || atRisk.some((p) => p.type === t));
   const f0 = Math.max(eff.burst_active ? b.factor : b.factor || 2, 2);
   const factors = [...new Set([f0, 3])].filter((f) => f <= 3);
-  // A new burst picks oldest first (it is there to save the oldest posts); a running one keeps its own order.
+  // A new burst picks oldest first (it is there to save the oldest posts). A running freshest-first burst keeps its
+  // order if a short extension is enough; otherwise the fix switches it to oldest first.
   const freshest = eff.burst_active ? b.freshest_first !== false : false;
   // Days 0..MAX_DAYS (until = today … today+14, the furthest end the plan accepts), never before a running burst's end.
   const first = eff.burst_active ? Math.max(0, Math.round((Date.parse(`${b.until}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86400000)) : 0;
   const last = Math.min(maxDays, MAX_DAYS);
-  const works = (d, factor) => {
-    const cand = { ...plan, burst: { on: true, until: addDays(today, d), types, factor, freshest_first: freshest } };
+  const works = (d, factor, ff) => {
+    const cand = { ...plan, burst: { on: true, until: addDays(today, d), types, factor, freshest_first: ff } };
     return simulate(cand, slots, waiting, now).lost.size === 0; // saves them without pushing another post past its limit
   };
-  for (const factor of factors) {
-    let lo = null;
-    if (freshest) {
-      // Freshest first is not monotonic (a longer burst keeps taking newer posts first): try each length in turn.
-      for (let d = first; d <= last && lo === null; d++) if (works(d, factor)) lo = d;
-    } else if (first <= last && works(last, factor)) {
-      // Oldest first: a longer burst never publishes less, so search the shortest one by halves (CPU budget).
-      let hi = last;
-      lo = first;
-      while (lo < hi) {
-        const mid = Math.floor((lo + hi) / 2);
-        if (works(mid, factor)) hi = mid;
-        else lo = mid + 1;
-      }
+  const shortest = (factor, ff) => {
+    if (ff) {
+      // Freshest first is not monotonic (a longer burst keeps taking newer posts first): try the first few lengths.
+      for (let d = first; d <= Math.min(last, first + FRESHEST_TRIES - 1); d++) if (works(d, factor, true)) return d;
+      return null;
     }
+    // Oldest first: a longer burst never publishes less, so search the shortest one by halves (CPU budget).
+    if (first > last || !works(last, factor, false)) return null;
+    let lo = first;
+    let hi = last;
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      if (works(mid, factor, false)) hi = mid;
+      else lo = mid + 1;
+    }
+    return lo;
+  };
+  for (const [factor, ff] of factors.flatMap((f) => (freshest ? [[f, true], [f, false]] : [[f, false]]))) {
+    const lo = shortest(factor, ff);
     if (lo === null) continue;
     const until = addDays(today, lo);
-    out.fix = { until, days: lo + 1, types, factor, freshest_first: freshest, extends: eff.burst_active };
-    const what = `${eff.burst_active ? 'Extending burst' : 'Burst'} until ${dayLabel(until)} (${lo + 1} ${lo ? 'days' : 'day'}, ${types.join(', ')}, x${factor})`;
+    out.fix = { until, days: lo + 1, types, factor, freshest_first: ff, extends: eff.burst_active };
+    const what = `${eff.burst_active ? 'Extending burst' : 'Burst'} until ${dayLabel(until)} (${lo + 1} ${lo ? 'days' : 'day'}, ${types.join(', ')}, x${factor}${ff !== freshest ? ', oldest first' : ''})`;
     return { ...out, summary: `${atRisk.length} ${atRisk.length === 1 ? 'post goes' : 'posts go'} stale before a round picks ${atRisk.length === 1 ? 'it' : 'them'}. ${what} is enough.` };
   }
   return { ...out, summary: `${atRisk.length} ${atRisk.length === 1 ? 'post goes' : 'posts go'} stale before a round picks ${atRisk.length === 1 ? 'it' : 'them'}. Burst for up to ${MAX_DAYS} days is not enough.` };
