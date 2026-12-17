@@ -26,7 +26,7 @@ const MAX_DAYS = 14;
 const QUIET_MIN = 90; // no action while a blog round may still be running (its picks are not in the queue yet)
 const MAX_ISSUES = 5;
 const HAND_OFF_MS = 12 * 3600 * 1000;
-const MAX_SIMS = 12;
+const MAX_SIMS = 16;
 const FRESHEST_TRIES = 4; // a running freshest-first burst: lengths tried before switching it to oldest first
 export const GUARD_ACTOR = 'auto (stale guard)';
 const CHECK = 'stale_guard';
@@ -137,8 +137,10 @@ export function adviseBurst(plan, slots, waiting, now, maxDays = MAX_DAYS) {
   const first = eff.burst_active ? Math.max(0, Math.round((Date.parse(`${b.until}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86400000)) : 0;
   const last = Math.min(maxDays, MAX_DAYS);
   let budget = MAX_SIMS; // CPU guard (Workers Free): each simulation replays ~45 rounds over the queue
+  const OUT = Symbol('budget');
+  let longestFailed = 0;
   const works = (d, factor, ff) => {
-    if (budget-- <= 0) return false;
+    if (budget-- <= 0) throw OUT; // out of budget is not "does not work": stop searching
     const cand = { ...plan, burst: { on: true, until: addDays(today, d), types, factor, freshest_first: ff } };
     return simulate(cand, slots, waiting, now, horizon).lost.size === 0; // saves them without pushing another post past its limit
   };
@@ -148,7 +150,10 @@ export function adviseBurst(plan, slots, waiting, now, maxDays = MAX_DAYS) {
   };
   const bisect = (factor) => {
     // Oldest first: usually a longer burst publishes no less, so search the shortest one by halves.
-    if (!works(last, factor, false)) return null;
+    if (!works(last, factor, false)) {
+      longestFailed++;
+      return null;
+    }
     let lo = first;
     let hi = last;
     while (lo < hi) {
@@ -168,7 +173,14 @@ export function adviseBurst(plan, slots, waiting, now, maxDays = MAX_DAYS) {
   ];
   for (const [factor, ff, run] of tries) {
     if (first > last) break;
-    const lo = run();
+    let lo;
+    try {
+      lo = run();
+    } catch (e) {
+      if (e !== OUT) throw e;
+      if (longestFailed === factors.length) break; // the longest burst failed at every factor: "not enough"
+      return { ...out, summary: `${atRisk.length} ${atRisk.length === 1 ? 'post goes' : 'posts go'} stale before a round picks ${atRisk.length === 1 ? 'it' : 'them'}. No burst that saves ${atRisk.length === 1 ? 'it' : 'them'} was found within the check's limit.` };
+    }
     if (lo === null) continue;
     const until = addDays(today, lo);
     out.fix = { until, days: lo + 1, types, factor, freshest_first: ff, extends: eff.burst_active };
@@ -202,7 +214,7 @@ function roundInFlight(slots, now) {
  */
 async function burstSetByHand(db, now) {
   try {
-    const rows = (await db.prepare('SELECT plan, changed_by, changed_at FROM publish_plan_log ORDER BY id DESC LIMIT 30').all()).results || [];
+    const rows = (await db.prepare('SELECT plan, changed_by, changed_at FROM publish_plan_log ORDER BY id DESC LIMIT 31').all()).results || [];
     const burst = (r) => {
       const p = JSON.parse(r.plan);
       const b = p.burst || {};
@@ -228,7 +240,7 @@ async function burstSetByHand(db, now) {
 async function blogFireOpen(db, now) {
   try {
     const r = await db
-      .prepare(`SELECT id FROM schedule_fires WHERE job = 'blog' AND run_date = ?1 AND status IN ('fired','failed','claimed') LIMIT 1`)
+      .prepare(`SELECT id FROM schedule_fires WHERE job = 'blog' AND run_date = ?1 AND (status IN ('fired','claimed') OR (status = 'failed' AND next_try_at IS NOT NULL)) LIMIT 1`)
       .bind(brt(now).date)
       .first();
     return Boolean(r);
