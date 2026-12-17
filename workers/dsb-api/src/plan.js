@@ -122,13 +122,27 @@ export async function savePlan(db, body, session, now = Date.now()) {
   return getPlan(db, now);
 }
 
-/** Stores an already validated plan and logs the change (Admin's saves and the stale guard's auto burst). */
-export async function writePlan(db, plan, actor, note = null) {
+/**
+ * Stores an already validated plan and logs the change (Admin's saves and the stale guard's auto burst). With
+ * `ifUpdatedAt`, writes only if the plan was not changed since it was read; returns false when it was.
+ */
+export async function writePlan(db, plan, actor, note = null, ifUpdatedAt = null) {
   const text = JSON.stringify(plan);
-  await db.batch([
-    db.prepare("UPDATE publish_plan SET plan = ?1, updated_by = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = 1").bind(text, actor),
-    db.prepare('INSERT INTO publish_plan_log (plan, changed_by, note) VALUES (?1, ?2, ?3)').bind(text, actor, note ? String(note).slice(0, 200) : null)
-  ]);
+  const n = note ? String(note).slice(0, 200) : null;
+  if (ifUpdatedAt == null) {
+    await db.batch([
+      db.prepare("UPDATE publish_plan SET plan = ?1, updated_by = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = 1").bind(text, actor),
+      db.prepare('INSERT INTO publish_plan_log (plan, changed_by, note) VALUES (?1, ?2, ?3)').bind(text, actor, n)
+    ]);
+    return true;
+  }
+  const row = await db
+    .prepare("UPDATE publish_plan SET plan = ?1, updated_by = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = 1 AND updated_at = ?3 RETURNING id")
+    .bind(text, actor, ifUpdatedAt)
+    .first();
+  if (!row) return false;
+  await db.prepare('INSERT INTO publish_plan_log (plan, changed_by, note) VALUES (?1, ?2, ?3)').bind(text, actor, n).run();
+  return true;
 }
 
 /** Caps and reserves in force at `now`: burst (while on, through the end of its `until` day in Brasília) multiplies
@@ -170,13 +184,22 @@ function brtDay(ms) {
 export function businessDaysSince(fromIso, now = Date.now()) {
   const start = Date.parse(fromIso);
   if (!Number.isFinite(start)) return 0;
+  const a = brtDay(start);
+  const b = brtDay(now);
+  const key = `${a}|${b}`;
+  const hit = BD_CACHE.get(key);
+  if (hit !== undefined) return hit;
   let n = 0;
-  for (let d = brtDay(start) + 86400000; d <= brtDay(now); d += 86400000) {
+  for (let d = a + 86400000; d <= b; d += 86400000) {
     const wd = new Date(d).getUTCDay();
     if (wd !== 0 && wd !== 6) n++;
   }
+  if (BD_CACHE.size > 5000) BD_CACHE.clear();
+  BD_CACHE.set(key, n);
   return n;
 }
+/** Day pairs already counted: the stale guard's look-ahead asks the same pairs many times. */
+const BD_CACHE = new Map();
 
 export async function approvedWaiting(db) {
   const r = await db

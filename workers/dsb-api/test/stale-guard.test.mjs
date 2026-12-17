@@ -58,7 +58,7 @@ test('burst advice: the shortest burst that keeps every post from going stale; t
   const r = (await call('GET', `/plan/burst-advice?at=${NOW}`)).body;
   assert.equal(r.at_risk.length, 4);
   assert.ok(r.at_risk.every((p) => p.stale_at.startsWith('2026-11-17')), JSON.stringify(r.at_risk));
-  assert.deepEqual(r.fix, { until: '2026-11-16', days: 1, types: ['vulnerability'], factor: 2, extends: false });
+  assert.deepEqual(r.fix, { until: '2026-11-16', days: 1, types: ['vulnerability'], factor: 2, freshest_first: false, extends: false });
   assert.match(r.summary, /Burst until Mon 16 Nov \(1 day, vulnerability, x2\) is enough/);
 
   const g = await staleGuard(env.DB, now);
@@ -69,7 +69,9 @@ test('burst advice: the shortest burst that keeps every post from going stale; t
   assert.deepEqual(plan.plan.burst.types, ['vulnerability']);
   assert.equal(plan.updated_by, GUARD_ACTOR);
   assert.match(plan.log[0].note, /Burst until 2026-11-16 .* so #\d+, #\d+, #\d+, #\d+ do not go stale/);
+  assert.equal(plan.plan.burst.freshest_first, false, 'an auto burst picks oldest first');
   const push = await env.DB.prepare("SELECT * FROM push_outbox WHERE dedup_key LIKE 'autoburst:%'").first();
+  assert.equal(push.kind, 'auto_burst');
   assert.equal(push.title, 'Burst on until Mon 16 Nov');
   // With burst on, the rounds now pick all six on Monday; the next pass changes nothing.
   const up = (await call('GET', `/plan/burst-advice?at=${NOW}`)).body;
@@ -136,4 +138,43 @@ test('stale guard: runs every 30 minutes in the day, never while a blog round ma
   assert.equal(await staleGuard(env.DB, Date.parse('2026-11-16T04:00:00Z')), null, '01:00 is night');
   assert.deepEqual(await staleGuard(env.DB, Date.parse('2026-11-16T12:30:00Z')), { skipped: 'blog_round_in_flight' }, '09:30 follows the 08:30 round');
   assert.ok(await staleGuard(env.DB, Date.parse('2026-11-16T13:30:00Z')), '10:30 runs');
+});
+
+test('stale guard: a burst turned off by hand in the last 12 h is not turned back on; the plan saved meanwhile wins', async () => {
+  const { env, call, many, openGuardIssues } = setup();
+  await many(6, 'vulnerability', '2026-11-12T12:00:00Z');
+  const p = (await call('GET', '/plan')).body.plan;
+  const on = { ...p, burst: { on: true, until: '2026-11-16', types: ['incident'], factor: 2, freshest_first: true } };
+  const off = { ...p, burst: { ...on.burst, on: false } };
+  const log = (plan, by, at) => env.DB.prepare('INSERT INTO publish_plan_log (plan, changed_by, changed_at) VALUES (?1, ?2, ?3)').bind(JSON.stringify(plan), by, at).run();
+  await log(on, 'marcelo@app', '2026-11-16T08:00:00.000Z');
+  await log(off, 'marcelo@app', '2026-11-16T09:00:00.000Z');
+  await env.DB.prepare('UPDATE publish_plan SET plan = ?1 WHERE id = 1').bind(JSON.stringify(off)).run();
+  const g = await staleGuard(env.DB, now);
+  assert.equal(g.applied, false);
+  assert.equal(g.held, 'burst turned off by hand in the last 12 h');
+  assert.match((await openGuardIssues())[0].suggested_action, /is enough; not turned on by itself because burst was turned off by hand/);
+  // 13 h later the guard may act again.
+  assert.equal((await staleGuard(env.DB, Date.parse('2026-11-16T22:00:00Z'))).held, undefined);
+
+  // A plan saved between the guard's read and its write is not overwritten.
+  const { env: e2, many: m2 } = setup();
+  await m2(6, 'vulnerability', '2026-11-12T12:00:00Z');
+  const real = e2.DB.prepare.bind(e2.DB);
+  e2.DB.prepare = (sql) => {
+    if (/UPDATE publish_plan SET plan/.test(sql)) real("UPDATE publish_plan SET updated_at = '2099-01-01T00:00:00.000Z' WHERE id = 1").run();
+    return real(sql);
+  };
+  const g2 = await staleGuard(e2.DB, now);
+  assert.equal(g2.skipped, 'plan_changed_meanwhile');
+  e2.DB.prepare = real;
+  assert.equal(JSON.parse((await e2.DB.prepare('SELECT plan FROM publish_plan WHERE id = 1').first()).plan).burst.on, false);
+});
+
+test('stale guard: no auto-burst push when the going-stale push is off', async () => {
+  const { env, call, many } = setup();
+  assert.equal((await call('PATCH', '/push/settings', { settings: { going_stale: 'off' } }, { internal: true })).status, 200);
+  await many(6, 'vulnerability', '2026-11-12T12:00:00Z');
+  assert.equal((await staleGuard(env.DB, now)).applied, true);
+  assert.equal(await env.DB.prepare("SELECT id FROM push_outbox WHERE kind = 'auto_burst'").first(), null);
 });

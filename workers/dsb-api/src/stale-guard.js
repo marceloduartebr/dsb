@@ -2,7 +2,7 @@ import { BLOG_ROUNDS, TYPES, ROUND_TIMES, effective, pickRound, approvedWaiting,
 import { brt } from './schedule.js';
 import { auditSettings } from './audit-settings.js';
 import { record } from './issues.js';
-import { enqueue } from './push.js';
+import { enqueue, pushSettings } from './push.js';
 import { nowIso } from './http.js';
 
 /**
@@ -25,6 +25,7 @@ const HORIZON_DAYS = 15; // burst can last at most 14 days, plus the day after i
 const MAX_DAYS = 14;
 const QUIET_MIN = 90; // no action while a blog round may still be running (its picks are not in the queue yet)
 const MAX_ISSUES = 5;
+const HAND_OFF_MS = 12 * 3600 * 1000;
 export const GUARD_ACTOR = 'auto (stale guard)';
 const CHECK = 'stale_guard';
 
@@ -98,6 +99,7 @@ export function dayLabel(v) {
  * → {at_risk: [{id, type, topic, stale_at}], burst_active, fix: {until, days, types, factor, extends} | null, summary}
  */
 export function adviseBurst(plan, slots, waiting, now, maxDays = MAX_DAYS) {
+  // maxDays bounds the search (the API always searches the full range; the setting only decides what is automatic)
   const base = simulate(plan, slots, waiting, now);
   const byId = new Map(waiting.map((p) => [p.id, p]));
   const atRisk = [...base.lost].map(([id, at]) => {
@@ -113,19 +115,29 @@ export function adviseBurst(plan, slots, waiting, now, maxDays = MAX_DAYS) {
   const types = TYPES.filter((t) => (eff.burst_active && b.types.includes(t)) || atRisk.some((p) => p.type === t));
   const f0 = Math.max(eff.burst_active ? b.factor : b.factor || 2, 2);
   const factors = [...new Set([f0, 3])].filter((f) => f <= 3);
-  const from = eff.burst_active ? b.until : today; // never shorten a running burst
+  // A new burst picks oldest first (it is there to save the oldest posts); a running one keeps its own order.
+  const freshest = eff.burst_active ? b.freshest_first !== false : false;
+  // Days 0..MAX_DAYS (until = today … today+14, the furthest end the plan accepts), never before a running burst's end.
+  const first = eff.burst_active ? Math.max(0, Math.round((Date.parse(`${b.until}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86400000)) : 0;
+  const last = Math.min(maxDays, MAX_DAYS);
+  const works = (d, factor) => {
+    const cand = { ...plan, burst: { on: true, until: addDays(today, d), types, factor, freshest_first: freshest } };
+    return simulate(cand, slots, waiting, now).lost.size === 0; // saves them without pushing another post past its limit
+  };
   for (const factor of factors) {
-    for (let d = 0; d < Math.min(maxDays, MAX_DAYS); d++) {
-      const until = addDays(today, d);
-      if (until < from) continue;
-      const cand = { ...plan, burst: { on: true, until, types, factor, freshest_first: b.freshest_first !== false } };
-      const sim = simulate(cand, slots, waiting, now);
-      if (sim.lost.size === 0) { // saves the at-risk posts without pushing another one past its limit
-        out.fix = { until, days: d + 1, types, factor, extends: eff.burst_active };
-        const what = `${eff.burst_active ? 'Extending burst' : 'Burst'} until ${dayLabel(until)} (${d + 1} ${d ? 'days' : 'day'}, ${types.join(', ')}, x${factor})`;
-        return { ...out, summary: `${atRisk.length} ${atRisk.length === 1 ? 'post goes' : 'posts go'} stale before a round picks ${atRisk.length === 1 ? 'it' : 'them'}. ${what} is enough.` };
-      }
+    if (first > last || !works(last, factor)) continue;
+    // A longer burst never publishes less, so search the shortest one by halves (few simulations: CPU budget).
+    let lo = first;
+    let hi = last;
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      if (works(mid, factor)) hi = mid;
+      else lo = mid + 1;
     }
+    const until = addDays(today, lo);
+    out.fix = { until, days: lo + 1, types, factor, freshest_first: freshest, extends: eff.burst_active };
+    const what = `${eff.burst_active ? 'Extending burst' : 'Burst'} until ${dayLabel(until)} (${lo + 1} ${lo ? 'days' : 'day'}, ${types.join(', ')}, x${factor})`;
+    return { ...out, summary: `${atRisk.length} ${atRisk.length === 1 ? 'post goes' : 'posts go'} stale before a round picks ${atRisk.length === 1 ? 'it' : 'them'}. ${what} is enough.` };
   }
   return { ...out, summary: `${atRisk.length} ${atRisk.length === 1 ? 'post goes' : 'posts go'} stale before a round picks ${atRisk.length === 1 ? 'it' : 'them'}. Burst for up to ${MAX_DAYS} days is not enough.` };
 }
@@ -147,6 +159,22 @@ function roundInFlight(slots, now) {
   });
 }
 
+/**
+ * Respect a person's burst-off: when the newest plan change was a person's, made in the last 12 hours, and it turned
+ * burst off, the guard only warns.
+ */
+async function turnedOffByHand(db, plan, now) {
+  if (plan.burst && plan.burst.on) return false;
+  try {
+    const rows = (await db.prepare('SELECT plan, changed_by, changed_at FROM publish_plan_log ORDER BY id DESC LIMIT 2').all()).results || [];
+    const [last, before] = rows;
+    if (!last || last.changed_by === GUARD_ACTOR || !(now - Date.parse(last.changed_at) <= HAND_OFF_MS)) return false;
+    return Boolean(before && JSON.parse(before.plan).burst?.on);
+  } catch {
+    return false;
+  }
+}
+
 /** Does the running plan already cover this burst? */
 function covers(plan, fix, now) {
   const eff = effective(plan, now);
@@ -162,20 +190,24 @@ export async function staleGuard(db, now = Date.now(), { force = false } = {}) {
   if (!force && (t.minutes % 30 >= 5 || t.minutes < 7 * 60 || t.minutes >= 22 * 60)) return null;
   const slots = await blogSlots(db);
   if (!force && roundInFlight(slots, now)) return { skipped: 'blog_round_in_flight' };
-  const { plan } = await readPlan(db);
+  const { plan, updated_at: readAt } = await readPlan(db);
   const maxDays = (await auditSettings(db)).stale_auto_burst_days;
   const advice = adviseBurst(plan, slots, await approvedWaiting(db), now);
   const out = { at_risk: advice.at_risk.length, fix: advice.fix, applied: false, warnings: 0, closed: 0 };
+  const held = advice.fix && !covers(plan, advice.fix, now) ? await turnedOffByHand(db, plan, now) : false;
+  if (held) out.held = 'burst turned off by hand in the last 12 h';
 
   let saved = new Set();
-  if (advice.fix && maxDays > 0 && advice.fix.days <= maxDays) {
+  if (advice.fix && maxDays > 0 && advice.fix.days <= maxDays && !held) {
     const fix = advice.fix;
     if (!covers(plan, fix, now)) {
-      const next = validatePlan({ ...plan, burst: { ...plan.burst, on: true, until: fix.until, types: fix.types, factor: fix.factor } }, now);
+      const next = validatePlan({ ...plan, burst: { ...plan.burst, on: true, until: fix.until, types: fix.types, factor: fix.factor, freshest_first: fix.freshest_first } }, now);
       const ids = advice.at_risk.map((p) => `#${p.id}`).join(', ');
-      await writePlan(db, next, GUARD_ACTOR, `Burst until ${fix.until} (${fix.types.join(', ')}, x${fix.factor}) so ${ids} ${advice.at_risk.length === 1 ? 'does' : 'do'} not go stale`);
-      await enqueue(db, {
-        kind: 'going_stale',
+      const note = `Burst until ${fix.until} (${fix.types.join(', ')}, x${fix.factor}) so ${ids} ${advice.at_risk.length === 1 ? 'does' : 'do'} not go stale`;
+      // Only if nobody saved the plan meanwhile; otherwise the next pass looks again at the new plan.
+      if (!(await writePlan(db, next, GUARD_ACTOR, note, readAt))) return { ...out, skipped: 'plan_changed_meanwhile' };
+      if ((await pushSettings(db)).going_stale !== 'off') await enqueue(db, {
+        kind: 'auto_burst',
         dedup_key: `autoburst:${fix.until}:${fix.types.join('+')}:${fix.factor}`,
         title: `${fix.extends ? 'Burst extended' : 'Burst on'} until ${dayLabel(fix.until)}`,
         body: `So ${advice.at_risk.length} ${advice.at_risk.length === 1 ? 'post does' : 'posts do'} not go stale: ${ids}`,
@@ -185,7 +217,7 @@ export async function staleGuard(db, now = Date.now(), { force = false } = {}) {
     }
     saved = new Set(advice.at_risk.map((p) => p.id));
   } else {
-    const limit = advice.fix ? `Burst until ${dayLabel(advice.fix.until)} (${advice.fix.days} ${advice.fix.days === 1 ? 'day' : 'days'}, ${advice.fix.types.join(', ')}, x${advice.fix.factor}) is enough, above the auto limit of ${maxDays} ${maxDays === 1 ? 'day' : 'days'}: turn it on in Flow, or Publish now / Discard` : `Burst for up to ${MAX_DAYS} days is not enough: in Flow, Publish now or Discard, or raise the round caps`;
+    const limit = held ? `Burst until ${dayLabel(advice.fix.until)} (${advice.fix.days} ${advice.fix.days === 1 ? 'day' : 'days'}, ${advice.fix.types.join(', ')}, x${advice.fix.factor}) is enough; not turned on by itself because burst was turned off by hand in the last 12 h` : advice.fix ? `Burst until ${dayLabel(advice.fix.until)} (${advice.fix.days} ${advice.fix.days === 1 ? 'day' : 'days'}, ${advice.fix.types.join(', ')}, x${advice.fix.factor}) is enough, above the auto limit of ${maxDays} ${maxDays === 1 ? 'day' : 'days'}: turn it on in Flow, or Publish now / Discard` : `Burst for up to ${MAX_DAYS} days is not enough: in Flow, Publish now or Discard, or raise the round caps`;
     for (const p of advice.at_risk.slice(0, MAX_ISSUES)) {
       const summary = `Goes stale ${dayLabel(Date.parse(p.stale_at))} before any blog round picks it (${p.type}, limit ${plan.stale_business_days[p.type]} business days): ${p.topic}`;
       const row = await record(db, { fingerprint: `stale_risk:${p.id}`, source: 'health', check_name: CHECK, kind: 'stale_risk', severity: 'warning', stage: 'approval', post_id: p.id, summary, suggested_action: limit });
