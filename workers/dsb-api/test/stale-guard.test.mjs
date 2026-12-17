@@ -207,3 +207,16 @@ test('stale guard: a burst narrowed by hand while on is not widened again within
   assert.equal(g.held, 'burst changed by hand in the last 12 h');
   assert.deepEqual(JSON.parse((await env.DB.prepare('SELECT plan FROM publish_plan WHERE id = 1').first()).plan).burst.types, ['incident']);
 });
+
+test('PATCH /plan with if_updated_at: 409 when the plan changed since it was loaded; the guard waits for an open blog run', async () => {
+  const { env, call } = setup();
+  const g = (await call('GET', '/plan')).body;
+  await env.DB.prepare("UPDATE publish_plan SET updated_at = '2099-01-01T00:00:00.000Z' WHERE id = 1").run();
+  const r = await call('PATCH', '/plan', { plan: g.plan, if_updated_at: g.updated_at }, { internal: true });
+  assert.equal(r.status, 409);
+  assert.equal(r.body.error, 'plan_changed');
+  assert.equal((await call('PATCH', '/plan', { plan: g.plan }, { internal: true })).status, 200, 'without it, as before');
+
+  await env.DB.prepare("INSERT INTO schedule_fires (slot, job, provider, round, run_date, run_key, status) VALUES ('blog_morning','blog','claude','blog_morning','2026-11-16','k1','claimed')").run();
+  assert.deepEqual(await staleGuard(env.DB, Date.parse('2026-11-16T13:30:00Z')), { skipped: 'blog_round_in_flight' });
+});

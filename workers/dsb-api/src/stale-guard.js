@@ -26,7 +26,7 @@ const MAX_DAYS = 14;
 const QUIET_MIN = 90; // no action while a blog round may still be running (its picks are not in the queue yet)
 const MAX_ISSUES = 5;
 const HAND_OFF_MS = 12 * 3600 * 1000;
-const MAX_SIMS = 16;
+const MAX_SIMS = 12;
 const FRESHEST_TRIES = 4; // a running freshest-first burst: lengths tried before switching it to oldest first
 export const GUARD_ACTOR = 'auto (stale guard)';
 const CHECK = 'stale_guard';
@@ -100,9 +100,22 @@ export function dayLabel(v) {
  * The look-ahead, without side effects (GET /plan/burst-advice).
  * → {at_risk: [{id, type, topic, stale_at}], burst_active, fix: {until, days, types, factor, extends} | null, summary}
  */
+/** Days from `now` until the last waiting post reaches its stale limit (nothing can go stale after that), capped. */
+function horizonFor(plan, waiting, now) {
+  let far = 0;
+  for (const p of waiting) {
+    if (p.priority === 'high') continue;
+    let d = 0;
+    while (d <= HORIZON_DAYS && businessDaysSince(p.added_at, now + d * 86400000) < plan.stale_business_days[p.type]) d++;
+    far = Math.max(far, d);
+  }
+  return Math.min(HORIZON_DAYS, far);
+}
+
 export function adviseBurst(plan, slots, waiting, now, maxDays = MAX_DAYS) {
   // maxDays bounds the search (the API always searches the full range; the setting only decides what is automatic)
-  const base = simulate(plan, slots, waiting, now);
+  const horizon = horizonFor(plan, waiting, now); // CPU: simulate only the days in which a post can go stale
+  const base = simulate(plan, slots, waiting, now, horizon);
   const byId = new Map(waiting.map((p) => [p.id, p]));
   const atRisk = [...base.lost].map(([id, at]) => {
     const p = byId.get(id);
@@ -127,7 +140,7 @@ export function adviseBurst(plan, slots, waiting, now, maxDays = MAX_DAYS) {
   const works = (d, factor, ff) => {
     if (budget-- <= 0) return false;
     const cand = { ...plan, burst: { on: true, until: addDays(today, d), types, factor, freshest_first: ff } };
-    return simulate(cand, slots, waiting, now).lost.size === 0; // saves them without pushing another post past its limit
+    return simulate(cand, slots, waiting, now, horizon).lost.size === 0; // saves them without pushing another post past its limit
   };
   const scan = (from, to, factor, ff) => {
     for (let d = from; d <= to; d++) if (works(d, factor, ff)) return d;
@@ -211,6 +224,19 @@ async function burstSetByHand(db, now) {
   }
 }
 
+/** A blog run of today that was started and has not closed yet (fired, retrying or claimed): its picks still wait. */
+async function blogFireOpen(db, now) {
+  try {
+    const r = await db
+      .prepare(`SELECT id FROM schedule_fires WHERE job = 'blog' AND run_date = ?1 AND status IN ('fired','failed','claimed') LIMIT 1`)
+      .bind(brt(now).date)
+      .first();
+    return Boolean(r);
+  } catch {
+    return false;
+  }
+}
+
 /** Does the running plan already cover this burst? */
 function covers(plan, fix, now) {
   const eff = effective(plan, now);
@@ -225,7 +251,7 @@ export async function staleGuard(db, now = Date.now(), { force = false } = {}) {
   const t = brt(now);
   if (!force && (t.minutes % 30 >= 5 || t.minutes < 7 * 60 || t.minutes >= 22 * 60)) return null;
   const slots = await blogSlots(db);
-  if (!force && roundInFlight(slots, now)) return { skipped: 'blog_round_in_flight' };
+  if (!force && (roundInFlight(slots, now) || (await blogFireOpen(db, now)))) return { skipped: 'blog_round_in_flight' };
   const { plan, updated_at: readAt } = await readPlan(db);
   const maxDays = (await auditSettings(db)).stale_auto_burst_days;
   const advice = adviseBurst(plan, slots, await approvedWaiting(db), now);

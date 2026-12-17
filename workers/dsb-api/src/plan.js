@@ -118,7 +118,11 @@ export async function getPlan(db, now = Date.now()) {
 /** PATCH /plan {plan, note}: only DSB Admin (the internal token) can change the plan. */
 export async function savePlan(db, body, session, now = Date.now()) {
   if (session.via !== 'internal') throw new ApiError(403, 'plan_admin_only', 'Only DSB Admin can change the publishing plan');
-  await writePlan(db, validatePlan(body && body.plan, now), session.actor, body && body.note);
+  // Optional if_updated_at (the updated_at the editor loaded): 409 when the plan changed since, e.g. an auto burst.
+  const ifAt = body && body.if_updated_at ? String(body.if_updated_at) : null;
+  if (!(await writePlan(db, validatePlan(body && body.plan, now), session.actor, body && body.note, ifAt))) {
+    throw new ApiError(409, 'plan_changed', 'The plan changed since it was loaded (maybe an auto burst); reload Flow and save again');
+  }
   return getPlan(db, now);
 }
 
