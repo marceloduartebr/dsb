@@ -3,7 +3,7 @@ import { ApiError, json, readBody } from './http.js';
 import { authenticate } from './auth.js';
 import { getPost, listPosts, checkDedup, createPost, addKeys, editPost, changeStatus, reorder, channelQueue } from './posts.js';
 import { claim, complete } from './publications.js';
-import { list, summary, update, record, recordRejection, markNotified, sweep } from './issues.js';
+import { list, summary, update, record, recordRejection, markNotified, sweep, foldRadarFailure } from './issues.js';
 import { createRequest, listRequests, claimRequest, finishRequest } from './intake.js';
 import { metrics } from './metrics.js';
 import { startJob, finishJob } from './jobs.js';
@@ -247,6 +247,7 @@ async function dispatch({ route, db, url, body, id, session, env, parts }) {
       // POST /jobs/:id/finish is an alias agents reach for; same body and rules as PATCH /jobs/:id.
       const job = await finishJob(db, id, body);
       await closeFireOfJob(db, job, env);
+      await foldRadarFailure(db, job).catch((e) => console.log(JSON.stringify({ event: 'weir_fold_failed', msg: String((e && e.message) || e).slice(0, 200) })));
       const s = await sweep(db).catch((e) => ({ error: String(e.message || e).slice(0, 200) }));
       const x = /^x-/.test(job.job) ? await followUp(db, Date.now(), ownHandle(env)) : undefined;
       return { body: { job, sweep: s, ...(x ? { x_self: x } : {}) } };
