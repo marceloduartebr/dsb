@@ -25,6 +25,7 @@ export async function record(db, p) {
   if (!SEVERITIES.includes(p.severity)) throw new ApiError(422, 'invalid_value', `severity must be one of: ${SEVERITIES.join(', ')}`);
   if (!STAGES.includes(p.stage)) throw new ApiError(422, 'invalid_value', `stage must be one of: ${STAGES.join(', ')}`);
   if (!p.fingerprint || !p.kind || !p.summary) throw new ApiError(422, 'field_required', 'fingerprint, kind and summary are required');
+  if (isWeirOutageKind(p.kind) && !p.folded) return recordWeirOutage(db, p);
   const ignored = await db
     .prepare(`SELECT id FROM issues WHERE fingerprint = ?1 AND status = 'ignored' LIMIT 1`)
     .bind(p.fingerprint)
@@ -56,6 +57,125 @@ export async function record(db, p) {
   // Push when this report made it red: a new red issue, or a warning that escalated. A repeat of a red one does not.
   if (red(p.severity) && !(before && red(before.severity))) await issuePush(db, row, p);
   return row;
+}
+
+/**
+ * Weir outage: one issue for one event (Marcelo, 2026-12-21). The webhook's "no source could be reached", an agent's
+ * "Weir MCP did not connect" or "inbox stale", and the X radar run that failed because of it all land on the open
+ * weir_outage issue: each report adds a signal to its detail, the severity only goes up (a failed radar run turns it
+ * red, which pushes once). A later Weir delivery closes it when deliveries were part of it (src/xinbox.js), and an
+ * MCP-only outage closes on the next radar run that ends ok. Per-monitor failures stay separate.
+ */
+const WEIR_OUTAGE = /^weir_(?:outage|source_down|unavailable|down|unreachable|timeout|connect\w*|mcp\w*|inbox_stale|stale_inbox)$/;
+export const isWeirOutageKind = (kind) => WEIR_OUTAGE.test(String(kind || ''));
+const DELIVERY_KINDS = ['weir_source_down', 'weir_inbox_stale', 'weir_stale_inbox'];
+const RANK = { info: 0, warning: 1, error: 2, critical: 3 };
+const IGNORED_HOLD_MS = 6 * 3600000;
+const WEIR_OUTAGE_ACTION =
+  "An outage on Weir's side: nothing to fix here. Until it ends the radar finds a stale inbox and backfills with search_x if Weir answers, and the X self-check waits. Moving the radar to the MINIPC browser is a manual rollback (CLAUDE.md). This closes itself when Weir delivers again.";
+
+async function recordWeirOutage(db, p) {
+  const now = nowIso();
+  const open = await db
+    .prepare(`SELECT * FROM issues WHERE kind = 'weir_outage' AND status IN ${OPEN} ORDER BY id DESC LIMIT 1`)
+    .first();
+  if (!open) {
+    // Ignoring an outage silences it, not the next one: reports within 6 h of the ignore stay with the ignored issue.
+    const ign = await db
+      .prepare(`SELECT id, resolved_at FROM issues WHERE kind = 'weir_outage' AND status = 'ignored' ORDER BY id DESC LIMIT 1`)
+      .first();
+    if (ign && Date.parse(now) - Date.parse(ign.resolved_at) < IGNORED_HOLD_MS) {
+      // A radar run folded into the ignored outage stays covered by it (no job_failed of its own).
+      await db
+        .prepare(
+          `UPDATE issues SET last_seen_at = ?2,
+             detail = CASE WHEN ?3 IS NULL THEN detail
+                           ELSE json_set(CASE WHEN json_valid(detail) THEN detail ELSE '{}' END, '$.jobs[#]', ?3) END
+           WHERE id = ?1`
+        )
+        .bind(ign.id, now, p.radar_fold ? Number(p.job_run_id) : null)
+        .run();
+      return { id: ign.id, status: 'ignored', ignored: true };
+    }
+  }
+  let prev = {};
+  try {
+    prev = open && open.detail ? JSON.parse(open.detail) : {};
+  } catch {
+    prev = {};
+  }
+  // failed_at: the newest signal's time, Weir's clock when the report carries it, so a delivery made before it closes nothing.
+  const pd = p.detail && typeof p.detail === 'object' ? p.detail : null;
+  const t = pd && pd.failed_at ? Date.parse(pd.failed_at) : NaN;
+  const at = Number.isFinite(t) && t <= Date.parse(now) ? new Date(t).toISOString() : now;
+  const signal = {
+    at,
+    kind: String(p.kind).slice(0, 80),
+    by: p.agent || p.source || null,
+    summary: String(p.summary).slice(0, 200),
+    ...(p.job_run_id ? { job_run_id: p.job_run_id } : {}),
+    ...(typeof p.detail === 'string' ? { detail: p.detail.slice(0, 200) } : {})
+  };
+  const signals = [...(Array.isArray(prev.signals) ? prev.signals : []), signal].slice(-8);
+  const failedAt = [prev.failed_at, at].filter(Boolean).sort().at(-1);
+  // Radar runs folded into this outage: migration 0018's job_failed check skips exactly these.
+  const jobs = [...(Array.isArray(prev.jobs) ? prev.jobs : []), ...(p.radar_fold ? [Number(p.job_run_id)] : [])].slice(-60);
+  const severity = open && RANK[open.severity] > RANK[p.severity] ? open.severity : p.severity;
+  // record() keeps 8000 chars of detail: drop the oldest signals rather than store cut (invalid) JSON.
+  const detail = { failed_at: failedAt, by_delivery: Boolean(prev.by_delivery) || DELIVERY_KINDS.includes(signal.kind), signals, jobs };
+  while (JSON.stringify(detail).length > 7500 && detail.signals.length > 1) detail.signals.shift();
+  const summary = `Weir outage: ${signal.summary}${open ? ` (${open.occurrences + 1} reports)` : ''}`;
+  return record(db, {
+    ...p,
+    fingerprint: open ? open.fingerprint : `weir:outage:${now}`,
+    kind: 'weir_outage',
+    stage: 'curation',
+    severity,
+    summary,
+    // by_delivery: Weir's deliveries were part of it (source down, stale inbox), so a delivery may close it (src/xinbox.js).
+    detail,
+    suggested_action: WEIR_OUTAGE_ACTION,
+    post_id: null,
+    publication_id: null,
+    job_run_id: p.job_run_id || null,
+    folded: true
+  });
+}
+
+/**
+ * An X radar run that failed because of Weir is part of the outage, not an issue of its own: it turns the
+ * weir_outage issue red (opening it if no report came first), and the job_failed check skips it (migration 0018).
+ */
+const WEIR_DOWN_NOTE = /weir\b[^.;\n]{0,60}?\b(unavailable|down|outage|time[sd]? ?out|timeout|connect|unreachable|stale|could not|did not|failed|5\d\d)/i;
+export async function foldRadarFailure(db, job) {
+  if (job && job.status === 'ok' && /^x[-_]radar/i.test(job.job)) return closeOutageByRun(db, job);
+  if (!job || job.status !== 'error' || !/^x[-_]radar/i.test(job.job) || !WEIR_DOWN_NOTE.test(job.notes || '')) return null;
+  return record(db, {
+    fingerprint: `job_failed:${job.id}`,
+    source: 'api',
+    check_name: null,
+    kind: 'weir_outage',
+    severity: 'error',
+    stage: 'curation',
+    agent: job.agent || null,
+    job_run_id: job.id,
+    radar_fold: true,
+    summary: `${job.job} run ${job.id} failed: ${job.notes}`
+  });
+}
+
+/** A radar run that ended ok proves Weir's MCP answers: it closes an MCP-only outage whose newest signal came before the run started. */
+async function closeOutageByRun(db, job) {
+  await db
+    .prepare(
+      `UPDATE issues SET status = 'resolved', resolved_at = ?1, resolved_by = 'auto', resolution = ?2
+       WHERE kind = 'weir_outage' AND status IN ${OPEN}
+         AND NOT (json_valid(detail) AND json_extract(detail, '$.by_delivery') = 1)
+         AND COALESCE(json_extract(CASE WHEN json_valid(detail) THEN detail ELSE '{}' END, '$.failed_at'), last_seen_at) <= ?3`
+    )
+    .bind(nowIso(), `The X radar ran ok (job ${job.id})`, job.started_at)
+    .run();
+  return null;
 }
 
 /** A write rejected by the API becomes an issue (source = api). Never breaks the original response. */

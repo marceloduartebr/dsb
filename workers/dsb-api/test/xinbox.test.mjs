@@ -101,9 +101,10 @@ test('webhook: a Weir source outage is one issue for all monitors, and a deliver
   await fail('evt_o3', 'mon-1', 'no source could be reached: x');
   await fail('evt_o4', 'mon-1', 'query rejected');
   const open = (await call('GET', '/issues?stage=curation')).body.items;
-  const down = open.filter((i) => i.kind === 'weir_source_down');
+  const down = open.filter((i) => i.kind === 'weir_outage');
   assert.equal(down.length, 1);
   assert.equal(down[0].occurrences, 3);
+  assert.equal(JSON.parse(down[0].detail).signals.length, 3);
   assert.equal(open.filter((i) => i.kind === 'weir_monitor_failed').length, 1);
   // mon-2 delivers: the outage closes; mon-1's own failure stays until mon-1 delivers.
   await hook(event('evt_o5', [post('2126734751381823585', 'x https://t.co/a')], { monitorId: 'mon-2' }));
@@ -122,8 +123,8 @@ test('webhook: a delivery made before the last outage failure does not close it;
   old.createdAt = new Date(Date.now() - 3600e3).toISOString();
   await hook(old);
   const open = (await call('GET', '/issues?stage=curation')).body.items;
-  assert.deepEqual(open.map((i) => i.kind).sort(), ['weir_monitor_failed', 'weir_source_down']);
-  assert.equal(open.find((i) => i.kind === 'weir_source_down').fingerprint, 'weir:source_down:x');
+  assert.deepEqual(open.map((i) => i.kind).sort(), ['weir_monitor_failed', 'weir_outage']);
+  assert.match(open.find((i) => i.kind === 'weir_outage').fingerprint, /^weir:outage:/);
   await hook(event('evt_q4', [post('2126639743358369841', 'y https://t.co/b')], { monitorId: undefined }));
   assert.equal((await call('GET', '/issues?stage=curation')).body.items.length, 0, 'a fresh delivery closes the outage and the failure with no monitor');
   assert.equal(outageSource('no source could be reached: reddit'), 'reddit');
@@ -157,4 +158,92 @@ test('webhook: production relays each verified delivery, unchanged, to WEIR_FORW
   } finally {
     globalThis.fetch = realFetch;
   }
+});
+
+test('a Weir outage is one issue: agent reports, the webhook and the failed radar run fold together; a delivery closes it', async () => {
+  const { hook, call } = setup();
+  const rep = (fingerprint, kind, summary) => call('POST', '/issues', { fingerprint, kind, severity: 'warning', stage: 'curation', summary, detail: 'MCP server Weir connection timed out' });
+  assert.equal((await rep('weir-inbox-stale:x_radar', 'weir_inbox_stale', 'Weir inbox last delivery over 5 h old')).status, 201);
+  assert.equal((await rep('weir-unavailable:x_radar', 'weir_unavailable', 'Weir MCP did not connect (CONNECT_TIMEOUT)')).status, 201);
+  await hook({ id: 'evt_w1', type: 'monitor.run.failed', data: { monitorId: 'mon-1', runId: 'r1', errorSummary: 'no source could be reached: x' } });
+  let open = (await call('GET', '/issues')).body.items;
+  assert.equal(open.length, 1, JSON.stringify(open.map((i) => i.kind)));
+  assert.equal(open[0].kind, 'weir_outage');
+  assert.equal(open[0].severity, 'warning');
+  assert.equal(open[0].occurrences, 3);
+
+  // The radar run fails because of Weir: the outage turns red, and no job_failed issue of its own (sweep included).
+  const job = await call('POST', '/jobs', { job: 'x-radar' });
+  assert.equal(job.status, 201, JSON.stringify(job.body));
+  const id = job.body.job.id;
+  const fin = await call('PATCH', `/jobs/${id}`, { status: 'error', notes: 'Weir unavailable (MCP CONNECT_TIMEOUT). Posts created: 0.' });
+  assert.equal(fin.status, 200, JSON.stringify(fin.body));
+  await call('POST', '/sweep', {});
+  open = (await call('GET', '/issues')).body.items;
+  assert.deepEqual(open.map((i) => i.kind), ['weir_outage']);
+  assert.equal(open[0].severity, 'error');
+  const d = JSON.parse(open[0].detail);
+  assert.deepEqual(d.signals.map((x) => x.kind), ['weir_inbox_stale', 'weir_unavailable', 'weir_source_down', 'weir_outage']);
+  assert.equal(d.signals[3].job_run_id, id);
+  // A warning after that does not lower it.
+  await rep('weir-unavailable:x_radar', 'weir_unavailable', 'Still down at 17:00');
+  assert.equal((await call('GET', '/issues')).body.items[0].severity, 'error');
+
+  // Weir delivers again: the outage closes, and the folded run still does not come back as job_failed.
+  await hook(event('evt_w2', [post('2126734751381823585', 'x https://t.co/a')]));
+  await call('POST', '/sweep', {});
+  assert.equal((await call('GET', '/issues')).body.items.length, 0);
+
+  // A radar error that is not about Weir stays a job_failed issue.
+  const j2 = await call('POST', '/jobs', { job: 'x-radar' });
+  await call('PATCH', `/jobs/${j2.body.job.id}`, { status: 'error', notes: 'inbox write returned 500 (Weir data looked fine)' });
+  assert.deepEqual((await call('GET', '/issues')).body.items.map((i) => i.kind), ['job_failed']);
+});
+
+test('a radar run that fails on Weir with no earlier report opens the outage itself; a new outage after the close is a new issue', async () => {
+  const { hook, call } = setup();
+  const j = await call('POST', '/jobs', { job: 'x-radar' });
+  await call('PATCH', `/jobs/${j.body.job.id}`, { status: 'error', notes: 'Weir MCP CONNECT_TIMEOUT' });
+  let open = (await call('GET', '/issues')).body.items;
+  assert.deepEqual(open.map((i) => [i.kind, i.severity]), [['weir_outage', 'error']]);
+  const first = open[0].fingerprint;
+  await hook(event('evt_n1', [post('2126734751381823585', 'x https://t.co/a')]));
+  assert.equal((await call('GET', '/issues')).body.items.length, 1, 'only the radar knows its own failure is over');
+  await new Promise((r) => setTimeout(r, 5));
+  const ok = await call('POST', '/jobs', { job: 'x-radar' });
+  await call('PATCH', `/jobs/${ok.body.job.id}`, { status: 'ok', notes: 'read 20 posts' });
+  assert.equal((await call('GET', '/issues')).body.items.length, 0);
+  await call('POST', '/issues', { fingerprint: 'weir-down', kind: 'weir_unavailable', severity: 'warning', stage: 'curation', summary: 'down again' });
+  open = (await call('GET', '/issues')).body.items;
+  assert.equal(open.length, 1);
+  assert.notEqual(open[0].fingerprint, first);
+  assert.equal(open[0].severity, 'warning');
+});
+
+test('an ignored outage keeps covering the radar runs it breaks for 6 h; x_radar spelling folds too', async () => {
+  const { call, env } = setup();
+  await call('POST', '/issues', { fingerprint: 'w', kind: 'weir_unavailable', severity: 'warning', stage: 'curation', summary: 'down', detail: { failed_at: 'not a date' } });
+  const o = (await call('GET', '/issues')).body.items[0];
+  assert.ok(Number.isFinite(Date.parse(JSON.parse(o.detail).failed_at)));
+  const res = await handle(
+    new Request(`https://dsb-api/issues/${o.id}`, { method: 'PATCH', headers: { 'content-type': 'application/json', 'x-internal-token': env.INTERNAL_TOKEN }, body: JSON.stringify({ status: 'ignored', resolution: 'known Weir outage' }) }),
+    env
+  );
+  const ig = await res.json();
+  assert.equal(ig.issue && ig.issue.status, 'ignored', JSON.stringify(ig));
+  const j = await call('POST', '/jobs', { job: 'x_radar' });
+  await call('PATCH', `/jobs/${j.body.job.id}`, { status: 'error', notes: 'Weir MCP did not connect' });
+  await call('POST', '/sweep', {});
+  assert.equal((await call('GET', '/issues')).body.items.length, 0);
+});
+
+test('an MCP-only outage is not closed by a delivery; the next radar run that ends ok closes it', async () => {
+  const { hook, call } = setup();
+  await call('POST', '/issues', { fingerprint: 'w', kind: 'weir_unavailable', severity: 'warning', stage: 'curation', summary: 'MCP CONNECT_TIMEOUT' });
+  await hook(event('evt_m1', [post('2126734751381823585', 'x https://t.co/a')]));
+  assert.equal((await call('GET', '/issues')).body.items.length, 1, 'webhooks working says nothing about the MCP');
+  await new Promise((r) => setTimeout(r, 5));
+  const j = await call('POST', '/jobs', { job: 'x-radar' });
+  await call('PATCH', `/jobs/${j.body.job.id}`, { status: 'ok', notes: 'read 20 posts' });
+  assert.equal((await call('GET', '/issues')).body.items.length, 0);
 });

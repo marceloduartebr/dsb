@@ -165,9 +165,10 @@ export async function issuePush(db, issue, p, now, dedupKey) {
   try {
     if (p.agent === 'scheduler' && p.job) {
       if (!(await runPushAllowed(db, p.job, 'failed'))) return;
-    } else if (p.kind === 'job_failed') {
+    } else if (p.kind === 'job_failed' || (p.kind === 'weir_outage' && p.radar_fold)) {
       // A scheduled run's failure is pushed when its start closes (run_failed), under that job's setting.
-      const jobRunId = Number(String(p.fingerprint || '').split(':')[1]);
+      // A radar run folded into a Weir outage (src/issues.js) follows the same rule.
+      const jobRunId = p.kind === 'weir_outage' ? Number(p.job_run_id) : Number(String(p.fingerprint || '').split(':')[1]);
       const fire = jobRunId ? await db.prepare('SELECT id FROM schedule_fires WHERE job_run_id = ?1').bind(jobRunId).first() : null;
       if (fire) return;
       if ((await pushSettings(db)).issues === 'off') return;

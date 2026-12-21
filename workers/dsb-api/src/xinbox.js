@@ -185,7 +185,8 @@ async function handleEvent(db, env, eventId, ev, type, data, results) {
   }
   if (type !== 'monitor.result.created') return json({ ok: true, type });
 
-  // A delivery proves Weir reaches X again: it closes the X outage and this monitor's own failure (and a failure
+  // A delivery proves Weir reaches X again: it closes a Weir outage that was about deliveries (source down, stale inbox;
+  // an MCP-only outage closes on the next radar run that ends ok, src/issues.js) and this monitor's own failure (and a failure
   // that named no monitor), but only failures from before it was made, so a late retry of an older delivery proves nothing.
   // Times are Weir's (failed_at in the issue's detail vs the delivery's createdAt); last_seen_at is the fallback.
   const made = weirTime(ev) || nowIso();
@@ -194,7 +195,8 @@ async function handleEvent(db, env, eventId, ev, type, data, results) {
   await db
     .prepare(
       `UPDATE issues SET status = 'resolved', resolved_at = ?1, resolved_by = 'auto', resolution = ?2
-       WHERE status IN ('open','in_progress') AND fingerprint IN (?4, ?5, ?6)
+       WHERE status IN ('open','in_progress') AND (fingerprint IN (?4, ?5, ?6)
+              OR (kind = 'weir_outage' AND json_valid(detail) AND json_extract(detail, '$.by_delivery') = 1))
          AND COALESCE(json_extract(detail, '$.failed_at'), last_seen_at) <= ?3`
     )
     .bind(nowIso(), `Weir delivered monitor results again (${eventId})`, made, fps[0], fps[1], fps[2] || fps[1])
