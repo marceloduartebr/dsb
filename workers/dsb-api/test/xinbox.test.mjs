@@ -4,6 +4,23 @@ import { handle } from '../src/index.js';
 import { createD1 } from './d1-sqlite.mjs';
 import { signWeir, snowflakeTime, toItem, outageSource } from '../src/xinbox.js';
 
+// Weir's status page (src/weirstatus.js): tests answer it from here, never from the network.
+const row = (name, state, note = '') =>
+  `<li class="flex"><span aria-hidden="true" class="size-2"></span><div class="min-w-[160px] flex-1"><p class="text-ink">${name}</p><p class="text-muted">About ${name}.</p>${note ? `<p class="mt-0.5">${note}</p>` : ''}</div><span class="text-[13px] font-medium whitespace-nowrap">${state}</span></li>`;
+const page = (rows, head = 'We are having an outage') =>
+  `<html><body><nav><ul><li><a href="/pricing">Pricing</a></li></ul></nav><div class="rounded-card mt-8 border"><p class="font-semibold">${head}</p></div><div class="rounded-card border"><ul>${rows.join('')}</ul></div>` +
+  `<ul><li><span class="text-ink font-medium">X<!-- -->:</span> <!-- -->54.65% of X calls answered</li></ul></body></html>`;
+let weirPage = page([row('API', 'Operational'), row('X', 'Degraded', 'Busy: 42% of requests were turned away'), row('Monitors', 'Degraded<!-- --> (last 3 hours)'), row('Webhooks', 'No recent data')]);
+let statusReads = 0;
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (url, init) => {
+  if (String(url).startsWith('https://weirapp.io/status')) {
+    statusReads++;
+    return weirPage == null ? new Response('down', { status: 503 }) : new Response(weirPage, { status: 200, headers: { 'content-type': 'text/html' } });
+  }
+  return realFetch(url, init);
+};
+
 const SECRET = 'whsec_test_000000000000000000000000';
 const CLAUDE = 'claude-0000000000000000000000000000';
 const CLAUDE_X = 'claudex-000000000000000000000000000';
@@ -243,7 +260,47 @@ test('an MCP-only outage is not closed by a delivery; the next radar run that en
   await hook(event('evt_m1', [post('2126734751381823585', 'x https://t.co/a')]));
   assert.equal((await call('GET', '/issues')).body.items.length, 1, 'webhooks working says nothing about the MCP');
   await new Promise((r) => setTimeout(r, 5));
+  const deg = await call('POST', '/jobs', { job: 'x-radar' });
+  await call('PATCH', `/jobs/${deg.body.job.id}`, { status: 'ok', notes: 'Weir MCP did not connect; inbox stale, 0 posts' });
+  assert.equal((await call('GET', '/issues')).body.items.length, 1, 'an ok run that still says Weir was down closes nothing');
+  const bad = await call('POST', '/jobs', { job: 'x-radar' });
+  await call('PATCH', `/jobs/${bad.body.job.id}`, { status: 'error', notes: 'Weir returned 20 posts but the inbox write failed (D1 error)' });
+  assert.deepEqual((await call('GET', '/issues')).body.items.map((i) => i.kind).sort(), ['job_failed', 'weir_outage'], 'not a Weir outage word');
   const j = await call('POST', '/jobs', { job: 'x-radar' });
   await call('PATCH', `/jobs/${j.body.job.id}`, { status: 'ok', notes: 'read 20 posts' });
-  assert.equal((await call('GET', '/issues')).body.items.length, 0);
+  assert.deepEqual((await call('GET', '/issues')).body.items.map((i) => i.kind), ['job_failed']);
+});
+
+test('the outage issue carries what Weir\'s status page says, and says to check our side when Weir is operational', async () => {
+  const { call, env } = setup();
+  const keep = weirPage;
+  statusReads = 0;
+  await call('POST', '/issues', { fingerprint: 'w1', kind: 'weir_unavailable', severity: 'warning', stage: 'curation', summary: 'MCP CONNECT_TIMEOUT' });
+  await call('POST', '/issues', { fingerprint: 'w2', kind: 'weir_inbox_stale', severity: 'warning', stage: 'curation', summary: 'inbox 5 h old' });
+  let o = (await call('GET', '/issues')).body.items[0];
+  assert.equal(statusReads, 1, 'read once per 10 min');
+  assert.equal(o.summary, 'Weir outage: inbox 5 h old (2 reports). Weir status: X Degraded, Monitors Degraded (last 3 hours)');
+  const d = JSON.parse(o.detail);
+  assert.equal(d.weir_status.weir_side, true);
+  assert.equal(d.weir_status.headline, 'We are having an outage');
+  assert.equal(d.weir_status.components.find((c) => c.name === 'X').note, 'Busy: 42% of requests were turned away');
+  assert.equal(d.weir_status.components.length, 4, 'the 7-day list and the nav are not components');
+  assert.match(o.suggested_action, /^An outage on Weir's side/);
+
+  // Weir's page turns green while we still get nothing: the sweep's refresh (15 min later) points at our side.
+  weirPage = page([row('API', 'Operational'), row('X', 'Operational'), row('Monitors', 'Operational'), row('Webhooks', 'Operational')], 'All systems operational');
+  const { refreshWeirOutageStatus } = await import('../src/issues.js');
+  assert.equal(await refreshWeirOutageStatus(env.DB), null, 'fresh status is not read again');
+  const r = await refreshWeirOutageStatus(env.DB, new Date(Date.now() + 16 * 60000).toISOString());
+  assert.equal(r.weir_side, false);
+  o = (await call('GET', '/issues')).body.items[0];
+  assert.equal(o.summary, 'Weir outage: inbox 5 h old (2 reports). Weir status: all operational, so check our side');
+  assert.match(o.suggested_action, /more likely on our side/);
+
+  // An unreadable page never blocks the report.
+  weirPage = null;
+  const r2 = await refreshWeirOutageStatus(env.DB, new Date(Date.now() + 40 * 60000).toISOString());
+  assert.equal(r2.weir_side, null);
+  assert.match((await call('GET', '/issues')).body.items[0].summary, /Weir status page answered 503$/);
+  weirPage = keep;
 });

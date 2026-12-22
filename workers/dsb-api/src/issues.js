@@ -1,5 +1,6 @@
 import { ApiError, nowIso, nz } from './http.js';
 import { issuePush } from './push.js';
+import { fetchWeirStatus, WEIR_STATUS_URL } from './weirstatus.js';
 
 const SEVERITIES = ['info', 'warning', 'error', 'critical'];
 const STAGES = ['curation', 'review', 'cover', 'approval', 'blog', 'linkedin', 'x', 'job', 'load', 'api'];
@@ -72,7 +73,13 @@ const DELIVERY_KINDS = ['weir_source_down', 'weir_inbox_stale', 'weir_stale_inbo
 const RANK = { info: 0, warning: 1, error: 2, critical: 3 };
 const IGNORED_HOLD_MS = 6 * 3600000;
 const WEIR_OUTAGE_ACTION =
-  "An outage on Weir's side: nothing to fix here. Until it ends the radar finds a stale inbox and backfills with search_x if Weir answers, and the X self-check waits. Moving the radar to the MINIPC browser is a manual rollback (CLAUDE.md). This closes itself when Weir delivers again.";
+  `An outage on Weir's side (see ${WEIR_STATUS_URL}): nothing to fix here. Until it ends the radar finds a stale inbox and backfills with search_x if Weir answers, and the X self-check waits. Moving the radar to the MINIPC browser is a manual rollback (CLAUDE.md). This closes itself when Weir delivers again.`;
+const OUR_SIDE_ACTION =
+  `Weir's status page (${WEIR_STATUS_URL}) shows X, Monitors and Webhooks operational, so the cause is more likely on our side: check the Weir webhook (dsb-api /webhooks/weir, WEIR_WEBHOOK_SECRET), the monitors in the Weir dashboard, the Weir connector of the DSB Production environment and the credits (GET /v1/usage). This closes itself when Weir delivers again.`;
+const STATUS_FRESH_MS = 10 * 60000;
+const actionFor = (st) => (st && st.weir_side === false ? OUR_SIDE_ACTION : WEIR_OUTAGE_ACTION);
+const withStatus = (base, st) => `${base}${st && st.line ? `. ${st.line}` : ''}`.slice(0, 500);
+const fresh = (st, now) => st && st.checked_at && Date.parse(now) - Date.parse(st.checked_at) < STATUS_FRESH_MS;
 
 async function recordWeirOutage(db, p) {
   const now = nowIso();
@@ -121,11 +128,16 @@ async function recordWeirOutage(db, p) {
   // Radar runs folded into this outage: migration 0018's job_failed check skips exactly these.
   const jobs = [...(Array.isArray(prev.jobs) ? prev.jobs : []), ...(p.radar_fold ? [Number(p.job_run_id)] : [])].slice(-60);
   const severity = open && RANK[open.severity] > RANK[p.severity] ? open.severity : p.severity;
+  // What Weir's status page says (read at most every 10 min per outage), to tell its incident from our side.
+  // Read after the upsert, never between reading the open outage and writing it, so concurrent reports still merge.
+  const known = prev.weir_status || null;
+  const weirStatus = fresh(known, now) ? known : null;
   // record() keeps 8000 chars of detail: drop the oldest signals rather than store cut (invalid) JSON.
-  const detail = { failed_at: failedAt, by_delivery: Boolean(prev.by_delivery) || DELIVERY_KINDS.includes(signal.kind), signals, jobs };
+  const base = `Weir outage: ${signal.summary}${open ? ` (${open.occurrences + 1} reports)` : ''}`;
+  const detail = { failed_at: failedAt, by_delivery: Boolean(prev.by_delivery) || DELIVERY_KINDS.includes(signal.kind), base_summary: base, weir_status: known, signals, jobs };
   while (JSON.stringify(detail).length > 7500 && detail.signals.length > 1) detail.signals.shift();
-  const summary = `Weir outage: ${signal.summary}${open ? ` (${open.occurrences + 1} reports)` : ''}`;
-  return record(db, {
+  const summary = withStatus(base, known);
+  const row = await record(db, {
     ...p,
     fingerprint: open ? open.fingerprint : `weir:outage:${now}`,
     kind: 'weir_outage',
@@ -134,21 +146,55 @@ async function recordWeirOutage(db, p) {
     summary,
     // by_delivery: Weir's deliveries were part of it (source down, stale inbox), so a delivery may close it (src/xinbox.js).
     detail,
-    suggested_action: WEIR_OUTAGE_ACTION,
+    suggested_action: actionFor(known),
     post_id: null,
     publication_id: null,
     job_run_id: p.job_run_id || null,
     folded: true
   });
+  if (!weirStatus && row && row.id && !row.ignored) await setWeirStatus(db, row.id, await fetchWeirStatus(now));
+  return row;
+}
+
+/** Writes only $.weir_status (json_set), so a report or folded run written meanwhile is kept. */
+async function setWeirStatus(db, id, st) {
+  const r = await db
+    .prepare(
+      `UPDATE issues SET detail = json_set(CASE WHEN json_valid(detail) THEN detail ELSE '{}' END, '$.weir_status', json(?2)),
+         summary = CASE WHEN json_valid(detail) AND json_extract(detail, '$.base_summary') IS NOT NULL
+                        THEN substr(json_extract(detail, '$.base_summary') || ?3, 1, 500) ELSE summary END,
+         suggested_action = ?4
+       WHERE id = ?1 AND status IN ${OPEN}`
+    )
+    .bind(id, JSON.stringify(st), st && st.line ? `. ${st.line}` : '', actionFor(st))
+    .run();
+  return (r.meta && r.meta.changes) || 0;
+}
+
+/** Sweep: re-reads Weir's status page for an open outage at most every 15 min, so the issue shows where Weir is now. */
+export async function refreshWeirOutageStatus(db, now = nowIso()) {
+  const o = await db
+    .prepare(
+      `SELECT id, json_extract(detail, '$.weir_status.checked_at') AS checked_at FROM issues
+       WHERE kind = 'weir_outage' AND status IN ${OPEN} AND json_valid(detail) ORDER BY id DESC LIMIT 1`
+    )
+    .first();
+  if (!o) return null;
+  if (o.checked_at && Date.parse(now) - Date.parse(o.checked_at) < 15 * 60000) return null;
+  const st = await fetchWeirStatus(now);
+  const changed = await setWeirStatus(db, o.id, st);
+  return { id: o.id, weir_side: st.weir_side, line: st.line, changed };
 }
 
 /**
  * An X radar run that failed because of Weir is part of the outage, not an issue of its own: it turns the
  * weir_outage issue red (opening it if no report came first), and the job_failed check skips it (migration 0018).
  */
-const WEIR_DOWN_NOTE = /weir\b[^.;\n]{0,60}?\b(unavailable|down|outage|time[sd]? ?out|timeout|connect|unreachable|stale|could not|did not|failed|5\d\d)/i;
+// Weir-specific outage words only: a generic "failed" near "Weir" (e.g. an inbox write that failed) stays a job_failed.
+const WEIR_DOWN_NOTE = /weir\b[^.;\n]{0,60}?\b(unavailable|down|outage|time[sd]? ?out|timeout|connect_timeout|(?:did not|could not|cannot|can't|failed to) connect|unreachable|not reachable|stale)/i;
 export async function foldRadarFailure(db, job) {
-  if (job && job.status === 'ok' && /^x[-_]radar/i.test(job.job)) return closeOutageByRun(db, job);
+  // An ok run whose notes still say Weir was down (backfilled, empty inbox) proves nothing.
+  if (job && job.status === 'ok' && /^x[-_]radar/i.test(job.job)) return WEIR_DOWN_NOTE.test(job.notes || '') ? null : closeOutageByRun(db, job);
   if (!job || job.status !== 'error' || !/^x[-_]radar/i.test(job.job) || !WEIR_DOWN_NOTE.test(job.notes || '')) return null;
   return record(db, {
     fingerprint: `job_failed:${job.id}`,
@@ -366,6 +412,12 @@ export async function sweep(db) {
     out.turned_red = fresh.length;
   } catch (e) {
     out.failures.push({ check: 'push', error: String((e && e.message) || e).slice(0, 200) });
+  }
+  try {
+    const w = await refreshWeirOutageStatus(db);
+    if (w) out.weir_status = w;
+  } catch (e) {
+    out.failures.push({ check: 'weir_status', error: String((e && e.message) || e).slice(0, 200) });
   }
   return out;
 }
