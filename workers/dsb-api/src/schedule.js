@@ -1,5 +1,5 @@
 import { ApiError, nowIso } from './http.js';
-import { readPlan, effective } from './plan.js';
+import { readPlan, effective, burstActiveAt } from './plan.js';
 import { record } from './issues.js';
 import { enqueue, runPushAllowed } from './push.js';
 
@@ -274,6 +274,14 @@ export async function tick(env, now = Date.now(), fetchFn = fetch) {
         : await db.prepare(`SELECT id FROM schedule_fires WHERE slot = ?1 AND run_date = ?2 AND manual = 0`).bind(s.slot, day.date).first();
     if (exists) continue;
     if (late > LATE_LIMIT_MIN) {
+      // Burst turned on after this slot's start window (by a person or the stale guard): it was never due today, so it
+      // was not missed. Recorded as skipped, so the rest of the day has its answer; it runs from the next burst day on.
+      // Burst on at the slot's time, or by the end of the window (a late start was still due), stays a missed slot.
+      const slotAt = Date.parse(`${day.date}T${s.time}:00.000Z`) - BRT;
+      if (s.mode === 'burst' && !(await burstActiveAt(db, slotAt)) && !(await burstActiveAt(db, slotAt + LATE_LIMIT_MIN * 60000))) {
+        if (await insertFire(db, s, now, { status: 'skipped' })) done.push({ slot: s.slot, action: 'skipped' });
+        continue;
+      }
       const f = await insertFire(db, s, now, { status: 'missed' });
       // Log-only mode: the timed tasks still run the rounds, so a late slot is recorded but not reported.
       if (f && scheduleMode(env) === 'live') {

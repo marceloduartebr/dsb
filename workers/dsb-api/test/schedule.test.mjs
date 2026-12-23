@@ -357,6 +357,66 @@ test('live mode: a slot over 60 min late is missed, reported and pushed', async 
   assert.ok((await outbox()).find((o) => o.kind === 'issue' && o.dedup_key === `issue:${miss.id}`));
 });
 
+/** Stores a plan with this burst as saved at `savedAt` (Brasília), as an Admin save or the stale guard would. */
+async function burstSaved(env, savedAt, burst, logged = true) {
+  const { plan } = await env.DB.prepare('SELECT plan FROM publish_plan WHERE id = 1').first();
+  const text = JSON.stringify({ ...JSON.parse(plan), burst: { types: ['incident'], factor: 2, freshest_first: true, ...burst } });
+  const when = new Date(at(savedAt)).toISOString();
+  await env.DB.prepare('UPDATE publish_plan SET plan = ?1, updated_at = ?2 WHERE id = 1').bind(text, when).run();
+  if (logged) await env.DB.prepare('INSERT INTO publish_plan_log (plan, changed_by, changed_at) VALUES (?1, ?2, ?3)').bind(text, 'marcelo@app', when).run();
+}
+
+test('live: burst turned on after the midday time skips that slot instead of reporting it missed', async () => {
+  const { env, issues, outbox, fires } = setup({ SCHEDULE_MODE: 'live', START_URL_BLOG: 'https://h/b', START_KEY_BLOG: 'k' });
+  const midday = async () => (await fires()).filter((f) => f.slot === 'blog_midday').map((f) => [f.run_date, f.status]);
+  const missed = async () => (await issues()).filter((i) => i.fingerprint.includes('blog_midday'));
+  await burstSaved(env, '2026-11-24T10:00:00', { on: false, until: null });
+  await burstSaved(env, '2026-11-25T14:01:00', { on: true, until: '2026-11-26' });
+  const f = fakeFetch({ status: 200 });
+  await tick(env, at('2026-11-25T14:05:00'), f);
+  await tick(env, at('2026-11-25T14:10:00'), f);
+  assert.deepEqual(await midday(), [['2026-11-25', 'skipped']]);
+  assert.deepEqual(await missed(), []);
+  assert.equal((await outbox()).filter((o) => /midday/i.test(o.title + o.body)).length, 0);
+  // The next burst day runs as usual.
+  await tick(env, at('2026-11-26T12:31:00'), f);
+  assert.deepEqual(await midday(), [['2026-11-25', 'skipped'], ['2026-11-26', 'fired']]);
+});
+
+test('live: a midday slot is still reported missed when burst was already on at its time, even if the plan was saved again later', async () => {
+  const { env, issues } = setup({ SCHEDULE_MODE: 'live' });
+  await burstSaved(env, '2026-11-25T09:00:00', { on: true, until: '2026-11-25' });
+  await burstSaved(env, '2026-11-25T14:01:00', { on: true, until: '2026-11-27' }); // extended after 12:30
+  await tick(env, at('2026-11-25T14:05:00'), fakeFetch({ status: 200 }));
+  assert.ok((await issues()).find((i) => i.fingerprint === 'schedule:missed:2026-11-25-1230-blog_midday'));
+});
+
+test('live: burst turned on within the hour after the midday time makes the slot due: held back for the rest of it, it is missed', async () => {
+  const { env, issues, fires } = setup({ SCHEDULE_MODE: 'live' });
+  await burstSaved(env, '2026-11-24T10:00:00', { on: false, until: null });
+  await burstSaved(env, '2026-11-25T12:40:00', { on: true, until: '2026-11-25' });
+  await tick(env, at('2026-11-25T13:35:00'), fakeFetch({ status: 200 }));
+  assert.equal((await fires()).find((f) => f.slot === 'blog_midday').status, 'missed');
+  assert.ok((await issues()).find((i) => i.fingerprint === 'schedule:missed:2026-11-25-1230-blog_midday'));
+});
+
+test('live: a burst saved before the midday time counts even when its change-log row is missing', async () => {
+  const { env, issues } = setup({ SCHEDULE_MODE: 'live' });
+  await burstSaved(env, '2026-11-24T10:00:00', { on: false, until: null });
+  await burstSaved(env, '2026-11-25T10:00:00', { on: true, until: '2026-11-25' }, false);
+  await tick(env, at('2026-11-25T13:35:00'), fakeFetch({ status: 200 }));
+  assert.ok((await issues()).find((i) => i.fingerprint === 'schedule:missed:2026-11-25-1230-blog_midday'));
+});
+
+test('live: a burst that had ended before today and is turned on again after the midday time does not report it missed', async () => {
+  const { env, issues, fires } = setup({ SCHEDULE_MODE: 'live' });
+  await burstSaved(env, '2026-11-23T09:00:00', { on: true, until: '2026-11-24' }); // still "on" in the plan, but over
+  await burstSaved(env, '2026-11-25T14:01:00', { on: true, until: '2026-11-25' });
+  await tick(env, at('2026-11-25T14:05:00'), fakeFetch({ status: 200 }));
+  assert.equal((await fires()).find((f) => f.slot === 'blog_midday').status, 'skipped');
+  assert.equal((await issues()).filter((i) => i.fingerprint.includes('blog_midday')).length, 0);
+});
+
 test('live: a log-only record left from before go-live does not hold X back', async () => {
   const { env, call, fires } = setup({ SCHEDULE_MODE: 'live', START_URL_X_PUBLISH: 'https://h/x', START_KEY_X_PUBLISH: 'k' });
   await call('PATCH', '/schedule/x_morning', { mode: 'on' }, { internal: true });

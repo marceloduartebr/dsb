@@ -109,6 +109,18 @@ export async function readPlan(db) {
   return { plan: normalize(JSON.parse(r.plan)), updated_by: r.updated_by, updated_at: r.updated_at };
 }
 
+/**
+ * Was burst on at the past instant `at`? The current plan answers when it was saved by then; otherwise the change
+ * log does (the last plan saved by then). True when the log does not go back that far, so a slot that did not run
+ * is still reported.
+ */
+export async function burstActiveAt(db, at) {
+  const cur = await readPlan(db);
+  if (Date.parse(cur.updated_at) <= at) return effective(cur.plan, at).burst_active;
+  const r = await db.prepare('SELECT plan FROM publish_plan_log WHERE changed_at <= ?1 ORDER BY changed_at DESC, id DESC LIMIT 1').bind(new Date(at).toISOString()).first();
+  return r ? effective(normalize(JSON.parse(r.plan)), at).burst_active : true;
+}
+
 export async function getPlan(db, now = Date.now()) {
   const cur = await readPlan(db);
   const log = await db.prepare('SELECT id, changed_by, note, changed_at FROM publish_plan_log ORDER BY id DESC LIMIT 10').all();
