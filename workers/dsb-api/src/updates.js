@@ -35,7 +35,8 @@ export async function requestUpdate(db, issueId, body, session) {
                   SELECT ?1, ?2, ?3, ?4 WHERE (SELECT status FROM issues WHERE id = ?2) IN ('open','in_progress')
                     AND (SELECT status FROM posts WHERE id = ?1) IN ('new','approved','published') RETURNING *`)
         .bind(post.id, issue.id, text(body.instructions, 1000), session.actor),
-      db.prepare(`UPDATE issues SET status = 'in_progress' WHERE id = ?1 AND status = 'open'`).bind(issue.id)
+      db.prepare(`UPDATE issues SET status = 'in_progress' WHERE id = ?1 AND status = 'open'
+                    AND EXISTS (SELECT 1 FROM post_updates WHERE issue_id = ?1 AND status = 'open')`).bind(issue.id)
     ]);
     if (!ins.results.length) throw new ApiError(409, 'conflict', 'The issue or the post changed meanwhile; read it again');
     return ins.results[0];
