@@ -1,3 +1,4 @@
+import { pendingUpdatePosts } from './updates.js';
 import { nextAt } from './schedule.js';
 import { ApiError } from './http.js';
 
@@ -262,13 +263,17 @@ export async function staleList(db, plan, now = Date.now()) {
  * reserve stay waiting; a post without a cover is held and the next of its type is taken; the round total cuts last.
  * LinkedIn and X: the blog-published posts with no row on that channel, oldest article first, up to the round total
  * (X: times the burst factor while burst is on).
+ * A post whose update is waiting (src/updates.js) is held with reason update_pending in every round.
  */
 export async function planRound(db, round, now = Date.now()) {
   if (!ROUNDS.includes(round)) throw new ApiError(422, 'invalid_round', `round must be one of ${ROUNDS.join(', ')}`);
   const { plan } = await readPlan(db);
   const ch = channelOf(round);
-  if (ch) return pickRound(plan, round, { [ch]: await blogPublishedWithout(db, ch) }, now);
-  return pickRound(plan, round, { waiting: await approvedWaiting(db) }, now);
+  const all = ch ? await blogPublishedWithout(db, ch) : await approvedWaiting(db);
+  // A post with an update waiting goes out only with the new text: the blog round makes updates before it asks.
+  const updating = await pendingUpdatePosts(db);
+  const r = pickRound(plan, round, { [ch || 'waiting']: all.filter((p) => !updating.has(p.id)) }, now);
+  return r.inactive ? r : { ...r, held: [...r.held, ...all.filter((p) => updating.has(p.id)).map((p) => brief(p, { reason: 'update_pending' }))] };
 }
 
 /** Posts whose PT article is on the blog and that have no row yet on the channel (linkedin | x), oldest first. */
@@ -394,15 +399,20 @@ export async function planUpcoming(db, now = Date.now()) {
   let waiting = await approvedWaiting(db);
   let linkedin = await blogPublishedWithout(db, 'linkedin');
   let x = await blogPublishedWithout(db, 'x');
+  // Posts whose update is waiting: held until the next blog round that runs, which makes the updates first.
+  let updating = await pendingUpdatePosts(db);
   const rounds = [];
   for (const { round, at, off } of await scheduledRuns(db, now)) {
     if (off) {
       rounds.push({ round, at: new Date(at).toISOString(), items: [], held: [], stale: [], inactive: 'Off in the schedule' });
       continue;
     }
-    const r = pickRound(plan, round, { waiting, linkedin, x }, at);
-    const taken = new Set(r.items.map((p) => p.id));
     const ch = channelOf(round);
+    if (!ch && updating.size && !pickRound(plan, round, {}, at).inactive) updating = new Set();
+    const free = (list) => list.filter((p) => !updating.has(p.id));
+    const r = pickRound(plan, round, { waiting: free(waiting), linkedin: free(linkedin), x: free(x) }, at);
+    if (!r.inactive) r.held.push(...(ch === 'x' ? x : ch ? linkedin : waiting).filter((p) => updating.has(p.id)).map((p) => brief(p, { reason: 'update_pending' })));
+    const taken = new Set(r.items.map((p) => p.id));
     if (ch === 'linkedin') linkedin = linkedin.filter((p) => !taken.has(p.id));
     else if (ch === 'x') x = x.filter((p) => !taken.has(p.id));
     else {

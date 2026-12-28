@@ -1,5 +1,6 @@
 import { ApiError, nowIso, nz } from './http.js';
 import { issuePush } from './push.js';
+import { cancelUpdates } from './updates.js';
 import { fetchWeirStatus, WEIR_STATUS_URL } from './weirstatus.js';
 
 const SEVERITIES = ['info', 'warning', 'error', 'critical'];
@@ -249,7 +250,7 @@ export async function recordRejection(db, { error, route, session, body, postId 
 function stageOfRoute(route) {
   if (route.includes('/status')) return 'approval';
   if (route.startsWith('POST /posts')) return 'curation';
-  if (route.includes('/publications')) return 'blog';
+  if (route.includes('/publications') || route.includes('/updates') || route.includes('/update-post')) return 'blog';
   if (route.includes('/jobs')) return 'job';
   return 'api';
 }
@@ -267,6 +268,8 @@ function suggestedAction(code) {
       cover_host_invalid: 'Upload the cover to covers.duarte.top',
       publication_already_claimed: 'Another job already claimed or completed this publication; do not repeat it',
       removal_not_allowed: 'Only the queue app removes published posts; report the post as an issue (kind removal_suggested)',
+      blog_unsettled: 'Record the pending or failed blog language, then send the update result again',
+      update_not_claimed: 'Claim the update again (POST /updates/:id/claim) and send its claimed_at as claim',
       post_removed: 'The post was removed; do not publish it on any channel'
     }[code] || 'Check the data sent and retry the operation'
   );
@@ -293,7 +296,9 @@ export async function list(db, params) {
   }
   if (!params.get('status')) where.push(`status IN ${OPEN}`);
   const limit = Math.min(Math.max(Number(params.get('limit')) || 100, 1), 500);
-  const sql = `SELECT * FROM issues ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+  // update_status: the newest "Update the post" request of the issue, for the Audit panel (src/updates.js).
+  const sql = `SELECT *, (SELECT u.status FROM post_updates u WHERE u.issue_id = issues.id ORDER BY u.id DESC LIMIT 1) AS update_status
+    FROM issues ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
     ORDER BY CASE severity WHEN 'critical' THEN 0 WHEN 'error' THEN 1 WHEN 'warning' THEN 2 ELSE 3 END, last_seen_at DESC
     LIMIT ${limit}`;
   const r = await db.prepare(sql).bind(...binds).all();
@@ -334,6 +339,8 @@ export async function update(db, id, body, session) {
     .bind(id, to, nowIso(), session.actor, note || null, current.status)
     .first();
   if (!r) throw new ApiError(409, 'conflict', 'The issue changed while it was being updated; read it again');
+  // Closed by hand: the post update it asked for is off.
+  if (FINAL.includes(to)) await cancelUpdates(db, 'issue_id', id).run();
   return r;
 }
 
