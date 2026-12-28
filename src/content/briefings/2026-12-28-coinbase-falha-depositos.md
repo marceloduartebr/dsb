@@ -1,0 +1,37 @@
+---
+title: "Coinbase: falha no processamento de depósitos permite desvio de caixa da empresa"
+description: "A corretora fala em pequena quantia; rastreadores apontam saques suspeitos de US$ 85,6 milhões."
+pubDate: 2026-12-28T12:32:49-03:00
+sourceName: "The Hacker News"
+sourceUrl: "https://thehackernews.com/2026/12/hackers-exploit-coinbase-deposit.html"
+cover: "https://covers.duarte.top/covers/20261225-coinbase-falha-depositos-1719.jpg"
+tipo: incidente
+pais: us
+tags: ["coinbase", "criptomoedas", "fraude", "logica-de-negocio"]
+---
+
+**Em uma linha:** a empresa diz que ninguém entrou nos sistemas, e mesmo assim o dinheiro saiu.
+
+## O que aconteceu
+A Coinbase informou em 25 de dezembro de 2026 que atacantes exploraram uma falha no processamento de depósitos para levar recursos próprios da corretora. Jeff Lunglhofer, chefe de segurança da empresa, falou em "pequena quantia" do caixa corporativo.
+
+Segundo a Coinbase, a falha foi corrigida, não houve acesso a sistemas ou contas e os fundos de clientes não foram afetados. A empresa diz que busca os responsáveis e tenta recuperar os valores. Não explicou como a falha foi usada.
+
+Rastreadores de blockchain haviam apontado saques incomuns horas antes. A MLM Onchain contou cerca de US$ 80 milhões retirados por uma mesma entidade. A Lookonchain chegou a US$ 85,6 milhões, já convertidos em ether e DAI. A Coinbase não divulgou o valor da perda nem confirmou que esses saques tenham relação com a falha.
+
+## Por que importa
+O serviço de depósitos decide quando uma entrada vira saldo. Um erro nessa regra pode gerar prejuízo sem senha roubada nem conta invadida, e controles voltados a detectar intrusão podem não ver nada de errado.
+
+Os alertas públicos saíram antes da declaração da empresa. Isso não prova que ela demorou a perceber: a Coinbase diz que detectou a falha na manhã do dia 25, sem informar o horário nem a duração.
+
+## Leitura de risco
+| Vetor | Evidência pública | Gravidade |
+| --- | --- | --- |
+| Falha na lógica de processamento de depósitos | Declaração da Coinbase | Crítica |
+| Saques suspeitos de até US$ 85,6 milhões | Rastreadores; vínculo não confirmado pela empresa | Alta |
+| Causa e duração desconhecidas | Coinbase não publicou detalhes técnicos | Média |
+
+## O que fazer nesta semana
+1. Conciliar crédito concedido e valor efetivamente recebido antes de liberar saque — dono: engenharia de pagamentos.
+2. Criar limite e alerta para saques altos ou em sequência logo após depósitos, com plantão em feriados — dono: antifraude e SOC.
+3. Sinal de que funcionou: um depósito de teste com valor divergente é bloqueado antes do saque e gera alerta.
