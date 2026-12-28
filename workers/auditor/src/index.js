@@ -10,7 +10,7 @@ import { SITE } from './constantes.js';
 export const HOST_ATALHO = 'dsba.duarte.top';
 export const HOST_PAINEL = 'dsb-auditor.duarte.top';
 import { dispararFilaPush } from './fila-push.js';
-import { usesApi, resolveIssue, issuesAgora, actOnXPublication, lerAuditSettings, salvarAuditSettings, lerSchedule } from './fila-api.js';
+import { usesApi, resolveIssue, requestPostUpdate, issuesAgora, actOnXPublication, lerAuditSettings, salvarAuditSettings, lerSchedule } from './fila-api.js';
 import { ERRO_EN } from './i18n.js';
 
 function json(obj, status = 200) {
@@ -110,6 +110,12 @@ async function resolverIssue(request, env, url, authAdmin = null, deps = {}) {
     if (form.get('acao') !== 'issue') throw new Error('unknown action');
     const id = form.get('id');
     const status = form.get('status');
+    if (status === 'update_post') {
+      const u = await requestPostUpdate(env, id, form.get('resolution'), auth.email);
+      volta.searchParams.set('ok', `Update of post ${u.post_id} requested: the next blog round edits the article and closes issue #${id}. LinkedIn and X wait for it.`);
+      volta.hash = 'areas';
+      return new Response(null, { status: 303, headers: { Location: volta.pathname + volta.search + volta.hash, 'Cache-Control': 'no-store' } });
+    }
     await resolveIssue(env, id, status, form.get('resolution'), auth.email);
     volta.searchParams.set('ok', `Issue #${id} ${status} with your note.`);
   } catch (e) {

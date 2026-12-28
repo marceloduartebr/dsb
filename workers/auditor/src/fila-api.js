@@ -29,7 +29,8 @@ export const startOfBrtDay = (hoje) => `${hoje}T03:00:00.000Z`;
 
 const resumoIssue = (i) => ({
   id: i.id, severity: i.severity, stage: i.stage, source: i.source, kind: i.kind, post_id: i.post_id, publication_id: i.publication_id ?? null,
-  summary: i.summary, suggested_action: i.suggested_action, occurrences: i.occurrences, last_seen_at: i.last_seen_at
+  summary: i.summary, suggested_action: i.suggested_action, occurrences: i.occurrences, last_seen_at: i.last_seen_at,
+  update_status: i.update_status ?? null
 });
 
 /** Open issues read now (not from the last stored run), for the panel: resolving one shows at once. */
@@ -159,6 +160,16 @@ async function callApi(env, method, path, body, actor) {
   }
   if (!res.ok || !j || !j.ok) throw new Error((j && (j.message || j.error)) || `dsb-api answered ${res.status}`);
   return j;
+}
+
+/** An agent's issue about a post's text (not a channel failure or a cover) can be resolved by updating the post. */
+export const canUpdatePost = (i) => i.source === 'agent' && !!i.post_id && i.stage !== 'cover' && i.kind !== 'removal_suggested' && !X_FIXABLE.includes(i.kind);
+
+/** "Update the post": dsb-api queues it and the next blog round edits the article, which resolves the issue. */
+export async function requestPostUpdate(env, id, instructions, email) {
+  if (!/^\d{1,9}$/.test(String(id))) throw new Error('invalid issue id');
+  const j = await callApi(env, 'POST', `/issues/${id}/update-post`, { instructions: String(instructions || '').trim().slice(0, 1000) }, `panel:${email || 'unknown'}`);
+  return j.update || {};
 }
 
 /** Audit thresholds (dsb-api GET /audit/settings): values, bounds and labels; null when dsb-api lacks them. */
