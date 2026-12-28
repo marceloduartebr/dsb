@@ -1,5 +1,5 @@
 import { montarAreas, problemasDasAreas, alertasDasAreas } from './areas.js';
-import { X_FIXABLE } from './fila-api.js';
+import { X_FIXABLE, canUpdatePost } from './fila-api.js';
 import { emBrasilia } from './horario.js';
 import { SITE } from './constantes.js';
 import { toEnglish } from './i18n.js';
@@ -49,11 +49,24 @@ const SEV_ORDER = { critical: 0, error: 1, warning: 2, info: 3 };
 const SEV_CLS = { critical: 'bad', error: 'bad', warning: 'warn', info: 'muted' };
 const ESTADO = { ok: ['ok', 'OK'], warn: ['warn', 'Warning'], bad: ['bad', 'Problem'], na: ['na', 'No data'] };
 
+const updateWaiting = (i) => i.update_status === 'open' || i.update_status === 'claimed';
+const NOTA = 'Note (required)', NOTA_POST = 'What to update (optional)';
+const DICA = 'What was done, or why it can be ignored', DICA_POST = 'Empty: Claude checks the source and adds what changed';
+
 const resolverForm = (i) => `<details class="resolver"><summary>Resolve…</summary><form method="post" action="/panel" class="resolver-form">
 <input type="hidden" name="acao" value="issue"><input type="hidden" name="id" value="${esc(i.id)}">
-<label>Outcome <select name="status"><option value="resolved">Resolved</option><option value="ignored">Ignored</option></select></label>
-<label class="nota">Note (required)<textarea name="resolution" required maxlength="1000" rows="2" placeholder="What was done, or why it can be ignored"></textarea></label>
+<label>Outcome <select name="status"><option value="resolved">Resolved</option><option value="ignored">Ignored</option>${canUpdatePost(i) && !updateWaiting(i) ? '<option value="update_post">Update the post</option>' : ''}</select></label>
+<label class="nota"><span>${NOTA}</span><textarea name="resolution" required maxlength="1000" rows="2" placeholder="${DICA}"></textarea></label>
 <button type="submit">Save</button></form></details>`;
+
+/** An "Update the post" request on its way: shown on the issue until the blog round closes it. */
+const updateHtml = (i) => (updateWaiting(i) ? `<br><span class="tag">${i.update_status === 'claimed' ? 'Updating the post now' : 'Post update requested: next blog round'}</span>` : '');
+
+// "Update the post" needs no note: the note becomes optional instructions for the update.
+const RESOLVER_JS = `<script>(function(){document.addEventListener('change',function(e){var s=e.target;
+if(!s||s.name!=='status'||!s.form||!s.form.classList.contains('resolver-form'))return;
+var t=s.form.elements.resolution,u=s.value==='update_post';if(!t)return;t.required=!u;
+t.placeholder=u?'${DICA_POST}':'${DICA}';t.previousElementSibling.textContent=u?'${NOTA_POST}':'${NOTA}';});})();</script>`;
 
 // X publication fixes: every fixable X issue carries the form.
 function xFixForm(i) {
@@ -70,7 +83,7 @@ function itemHtml(x) {
   const i = x.issue;
   const marca = `<span class="${x.sev === 'bad' ? 'bad' : 'warn'}">${x.sev === 'bad' ? 'Problem' : 'Warning'}</span>`;
   if (!i) return `<li>${marca} ${esc(x.texto)}</li>`;
-  return `<li>${marca} #${esc(i.id)}${i.post_id ? ` · post ${esc(i.post_id)}` : ''} — ${esc(i.summary)}${i.occurrences > 1 ? ` <span class="muted">×${esc(i.occurrences)}</span>` : ''}${i.suggested_action ? `<br><span class="muted">${esc(i.suggested_action)}</span>` : ''}${xFixForm(i)}${resolverForm(i)}</li>`;
+  return `<li>${marca} #${esc(i.id)}${i.post_id ? ` · post ${esc(i.post_id)}` : ''} — ${esc(i.summary)}${i.occurrences > 1 ? ` <span class="muted">×${esc(i.occurrences)}</span>` : ''}${i.suggested_action ? `<br><span class="muted">${esc(i.suggested_action)}</span>` : ''}${updateHtml(i)}${xFixForm(i)}${resolverForm(i)}</li>`;
 }
 
 /** An area's items, worst first; three or more of one kind fold into one expandable line. */
@@ -447,6 +460,7 @@ ${RODAPE_JS}${PTR_JS}${AUTO_JS}</body></html>`;
   ${api ? `<section class="card" id="agenda"><h2>Today's schedule</h2>${agendaHojeHtml(agenda, agora)}</section>` : ''}
 
   ${todasIssuesHtml(ultimo)}
+  ${RESOLVER_JS}
 
   <div class="grade">
   <section class="card">

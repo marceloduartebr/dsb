@@ -370,3 +370,31 @@ test('review fixes: phone alert leaves issue problems to dsb-api; ignored cover 
   assert.match(html, /#77 — fyi<details class="resolver"><summary>Resolve…/);
   assert.doesNotMatch(html, /Run audit now/, 'no KV: no Run now button (STG runs on view)');
 });
+
+test('Panel: "Update the post" is an outcome of an agent issue about a post; it asks dsb-api and shows as requested', async () => {
+  const issues = [
+    { id: 255, severity: 'warning', stage: 'blog', source: 'agent', kind: 'stale_text', post_id: 376, summary: 'text predates the restoration' },
+    { id: 256, severity: 'error', stage: 'blog', source: 'health', kind: 'publication_failed', post_id: 377, summary: 'failed' },
+    { id: 257, severity: 'warning', stage: 'curation', source: 'agent', kind: 'weir_outage', post_id: null, summary: 'outage' }
+  ];
+  const painel = (list) => renderPainel({ em: new Date().toISOString(), ok: true, problemas: [], alertas: [], flags: {}, notion: { ativo: true, ok: true, fonte: 'api', issues: list } }, { ambiente: 'prod' });
+  const html = painel(issues);
+  assert.equal((html.match(/<option value="update_post">/g) || []).length, 1, 'only the agent issue about a post');
+  const waiting = painel([{ ...issues[0], update_status: 'open' }]);
+  assert.match(waiting, /Post update requested: next blog round/);
+  assert.doesNotMatch(waiting, /<option value="update_post">/);
+  assert.match(painel([{ ...issues[0], update_status: 'refused' }]), /<option value="update_post">/, 'it can be asked again');
+
+  const seen = [];
+  const env = {
+    DATA_SOURCE: 'api', INTERNAL_TOKEN: T, ADMIN_TOKEN: 'a'.repeat(32),
+    API: { fetch: async (r) => { seen.push([r.method, new URL(r.url).pathname, await r.json(), r.headers.get('x-actor')]); return Response.json({ ok: true, update: { id: 1, post_id: 376, status: 'open' } }); } }
+  };
+  const r = await tratar(new Request('https://dsb-auditor.duarte.top/embed/panel', {
+    method: 'POST', body: new URLSearchParams({ acao: 'issue', id: '255', status: 'update_post', resolution: '' }).toString(),
+    headers: { 'content-type': 'application/x-www-form-urlencoded', 'x-admin-token': 'a'.repeat(32), 'x-actor': 'marcelo@example.com' }
+  }), env);
+  assert.equal(r.status, 303);
+  assert.match(decodeURIComponent(r.headers.get('Location').replace(/\+/g, ' ')), /ok=Update of post 376 requested/);
+  assert.deepEqual(seen, [['POST', '/issues/255/update-post', { instructions: '' }, 'panel:marcelo@example.com']]);
+});
