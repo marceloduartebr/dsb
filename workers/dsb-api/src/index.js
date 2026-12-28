@@ -14,6 +14,7 @@ import { getAuditSettings, saveAuditSettings } from './audit-settings.js';
 import { burstAdvice, staleGuard } from './stale-guard.js';
 import { flush, goingStalePush, getPushSettings, savePushSettings } from './push.js';
 import { weirWebhook, listInbox } from './xinbox.js';
+import { requestUpdate, listUpdates, claimUpdate, finishUpdate } from './updates.js';
 import { actOnX, followUp, ownHandle } from './xself.js';
 
 /**
@@ -50,6 +51,11 @@ import { actOnX, followUp, ownHandle } from './xself.js';
  *  GET   /issues/summary
  *  POST  /issues                           agent report {fingerprint, kind, severity, stage, summary, …}
  *  PATCH /issues/:id                       {status, resolution}
+ *  POST  /issues/:id/update-post           {instructions?} DSB Admin only: asks the next blog round to update the post
+ *  GET   /updates                          post updates waiting for a blog round, with what the issue said
+ *  POST  /updates/:id/claim                → claimed (a claim older than 2 h is taken over)
+ *  POST  /updates/:id/result               {claim, status: done, summary, briefing_md, post_text, external_id, blog: {pt, es, en}} |
+ *                                          {claim, status: refused | failed, reason}; done resolves the issue (src/updates.js)
  *  POST  /issues/notified                  {ids}
  *  POST  /sweep                            runs the health checks, then the X self-check follow-up (src/xself.js)
  *  POST  /jobs                             {job} → id
@@ -99,7 +105,8 @@ export async function handle(request, env, ctx) {
   } catch (e) {
     if (e instanceof ApiError) {
       let issue = null;
-      if (method !== 'GET' && e.status !== 404) {
+      // update_pending is an expected answer (the post waits for its new text), not a problem to report.
+      if (method !== 'GET' && e.status !== 404 && e.code !== 'update_pending') {
         const pid = postId ?? (await postOfRequest(db, parts, body));
         issue = await recordRejection(db, { error: e, route, session, body, postId: pid });
       }
@@ -120,6 +127,10 @@ async function postOfRequest(db, parts, body) {
     if (Number.isInteger(n) && n > 0) return n;
     if (parts[0] === 'publications' && /^\d+$/.test(parts[1] || '')) {
       const r = await db.prepare('SELECT post_id FROM publications WHERE id = ?1').bind(Number(parts[1])).first();
+      return r ? r.post_id : null;
+    }
+    if (parts[0] === 'updates' && /^\d+$/.test(parts[1] || '')) {
+      const r = await db.prepare('SELECT post_id FROM post_updates WHERE id = ?1').bind(Number(parts[1])).first();
       return r ? r.post_id : null;
     }
   } catch {
@@ -211,6 +222,14 @@ async function dispatch({ route, db, url, body, id, session, env, parts }) {
       };
     case 'PATCH /issues/:id':
       return { body: { issue: await update(db, id, body, session) } };
+    case 'POST /issues/:id/update-post':
+      return { body: { update: await requestUpdate(db, id, body || {}, session) }, status: 201 };
+    case 'GET /updates':
+      return { body: { items: await listUpdates(db) } };
+    case 'POST /updates/:id/claim':
+      return { body: { update: await claimUpdate(db, id, session) } };
+    case 'POST /updates/:id/result':
+      return { body: { update: await finishUpdate(db, id, body || {}, session) } };
     case 'POST /issues/notified':
       return { body: { marked: await markNotified(db, body.ids) } };
     case 'POST /sweep': {

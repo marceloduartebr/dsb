@@ -231,7 +231,7 @@ test('health: approval_backlog retired (its open issue resolved); going_stale ma
   assert.equal((await call('GET', '/issues?status=open')).body.items.some((i) => i.kind === 'going_stale' && i.post_id === oldInc), false);
   const checks = (await env.DB.prepare("SELECT name FROM health_checks WHERE enabled = 1").all()).results.map((r) => r.name);
   assert.ok(checks.includes('going_stale') && !checks.includes('approval_backlog'));
-  assert.equal(checks.length, 15);
+  assert.equal(checks.length, 16);
 });
 
 test('upcoming: next run of every round in time order; a post taken earlier is not offered again; blog picks feed later LinkedIn rounds', async () => {

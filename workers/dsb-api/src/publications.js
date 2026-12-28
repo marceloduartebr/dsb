@@ -1,6 +1,7 @@
 import { ApiError, nowIso, nz, constraintError } from './http.js';
 import { CHANNELS, LANGS } from './rules.js';
 import { getPost } from './posts.js';
+import { pendingUpdatePosts } from './updates.js';
 
 async function blogPt(db, postId) {
   return db
@@ -16,6 +17,7 @@ async function blogPt(db, postId) {
  *  - blog/pt: post approved, with cover, briefing and slug;
  *  - blog/es|en, linkedin, x: PT blog article already published.
  * A failed row can be claimed again.
+ * A post whose update is waiting (src/updates.js) is not claimed for blog/pt, LinkedIn or X: the old text would go out.
  */
 export async function claim(db, body, session) {
   const postId = Number(body.post_id);
@@ -28,6 +30,9 @@ export async function claim(db, body, session) {
 
   const post = await getPost(db, postId, { full: false });
   if (post.status === 'removed') throw new ApiError(409, 'post_removed', `Post #${postId} was removed (${post.removal_reason}); it is not published again`);
+  if ((channel !== 'blog' || lang === 'pt') && (await pendingUpdatePosts(db)).has(postId)) {
+    throw new ApiError(409, 'update_pending', `Post #${postId} waits for a text update; skip it, the next round takes it with the new text`);
+  }
   if (channel === 'blog' && lang === 'pt') {
     if (post.status !== 'approved') throw new ApiError(409, 'not_approved', `Post is ${post.status}; the blog only publishes approved posts`, { current_status: post.status });
     if (post.image_source === 'none' || !post.image_url) throw new ApiError(409, 'missing_cover', 'Post has no cover on covers.duarte.top');

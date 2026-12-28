@@ -1,4 +1,5 @@
 import { newPostPush } from './push.js';
+import { dropPostUpdates } from './updates.js';
 import { ApiError, nowIso, nz, constraintError } from './http.js';
 import { validateNewPost, postKeys, normalizeUrl, validateCves, validateCover, validateRelatedUrls, validateStoryKey, storyRoot, isGenericUrl, EDITABLE, TRANSITIONS, STATUSES, TYPES } from './rules.js';
 
@@ -286,6 +287,7 @@ export async function changeStatus(db, id, body, session) {
       .bind(id, current.status, to, session.actor, nz(reason || notes))
   ]);
   if (!upd.meta || !upd.meta.changes) throw new ApiError(409, 'conflict', 'The post changed while it was being updated; read it again', { current_status: current.status });
+  if (to === 'discarded') await dropPostUpdates(db, id);
   return getPost(db, id);
 }
 
@@ -316,6 +318,7 @@ async function removePost(db, current, reason, session) {
       .bind(current.id, session.actor, reason)
   ]);
   if (!upd.meta || !upd.meta.changes) throw new ApiError(409, 'conflict', 'The post changed while it was being removed; read it again', { current_status: current.status });
+  await dropPostUpdates(db, current.id);
   return getPost(db, current.id);
 }
 
@@ -342,6 +345,9 @@ export async function reorder(db, body, session) {
   return { status, order: ids };
 }
 
+/** A post whose update is waiting (src/updates.js) is offered to no channel. */
+const NOT_UPDATING = `NOT EXISTS (SELECT 1 FROM post_updates u WHERE u.post_id = p.id AND u.status IN ('open','claimed'))`;
+
 /** Channel queue: what each job should publish now. */
 export async function channelQueue(db, channel, limit = 20) {
   const lim = Math.min(Math.max(Number(limit) || 20, 1), 100);
@@ -351,6 +357,7 @@ export async function channelQueue(db, channel, limit = 20) {
         `SELECT p.* FROM posts p
          WHERE p.status = 'approved'
            AND NOT EXISTS (SELECT 1 FROM publications b WHERE b.post_id = p.id AND b.channel = 'blog' AND b.lang = 'pt')
+           AND ${NOT_UPDATING}
          ORDER BY CASE p.priority WHEN 'high' THEN 0 ELSE 1 END, p.item_order, p.added_at
          LIMIT ${lim}`
       )
@@ -363,6 +370,7 @@ export async function channelQueue(db, channel, limit = 20) {
         `SELECT p.*, b.url AS blog_url, b.published_at AS blog_published_at FROM posts p
          JOIN publications b ON b.post_id = p.id AND b.channel = 'blog' AND b.lang = 'pt' AND b.status = 'published'
          WHERE NOT EXISTS (SELECT 1 FROM publications c WHERE c.post_id = p.id AND c.channel = ?1)
+           AND ${NOT_UPDATING}
          ORDER BY b.published_at
          LIMIT ${lim}`
       )

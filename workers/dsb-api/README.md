@@ -38,6 +38,7 @@ No problem stays a bare error in a response:
 - **Health checks** (`health_checks` + `v_hc_*` views) run on `POST /sweep`, triggered by the `dsb-auditor` cron and at the end of each job (`PATCH /jobs/:id`). What stops happening is resolved automatically.
 - **Agent reports** come in through `POST /issues`.
 - Closing manually (`resolved` or `ignored`) requires a note. An ignored issue does not reopen.
+- **Update the post** (migration 0019, `src/updates.js`): an Audit panel outcome for an agent's issue about a post (for example `stale_text`). `POST /issues/:id/update-post {instructions?}` (DSB Admin only) queues a `post_updates` request and puts the issue in progress; Marcelo's pick is the approval, there is no review step. At the start of a blog round the run reads `GET /updates`, claims each (`POST /updates/:id/claim`), edits the article and records it (`POST /updates/:id/result`, with `claim` = the claim's `claimed_at`): `done` saves `briefing_md`, `post_text` and the live PT/ES/EN bodies and resolves the issue, `refused` reopens it with the reason, `failed` leaves it for the next round. While a request waits, `GET /plan/round` holds the post on every channel (`reason: update_pending`) and a claim for blog/pt, LinkedIn or X answers 409 `update_pending`. Not done after 24 h → `post_update_waiting`. Copies already on LinkedIn or X are not edited.
 
 ## X radar inbox (Weir)
 
