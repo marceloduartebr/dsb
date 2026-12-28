@@ -31,12 +31,16 @@ export async function requestUpdate(db, issueId, body, session) {
   try {
     const [ins] = await db.batch([
       db
-        .prepare(`INSERT INTO post_updates (post_id, issue_id, instructions, requested_by) VALUES (?1, ?2, ?3, ?4) RETURNING *`)
+        .prepare(`INSERT INTO post_updates (post_id, issue_id, instructions, requested_by)
+                  SELECT ?1, ?2, ?3, ?4 WHERE (SELECT status FROM issues WHERE id = ?2) IN ('open','in_progress')
+                    AND (SELECT status FROM posts WHERE id = ?1) IN ('new','approved','published') RETURNING *`)
         .bind(post.id, issue.id, text(body.instructions, 1000), session.actor),
       db.prepare(`UPDATE issues SET status = 'in_progress' WHERE id = ?1 AND status = 'open'`).bind(issue.id)
     ]);
+    if (!ins.results.length) throw new ApiError(409, 'conflict', 'The issue or the post changed meanwhile; read it again');
     return ins.results[0];
   } catch (e) {
+    if (e instanceof ApiError) throw e;
     if (/UNIQUE constraint failed: post_updates/.test(String(e && e.message))) throw new ApiError(409, 'update_pending', `Post #${post.id} already has an update waiting`);
     throw constraintError(e) || e;
   }
@@ -135,6 +139,11 @@ export async function finishUpdate(db, id, body, session) {
   if (!('post_text' in body) && body.post_text_unchanged !== true && !(posted('linkedin') && posted('x'))) {
     throw new ApiError(422, 'field_required', 'LinkedIn or X has not posted this yet: send post_text, or post_text_unchanged: true if it is still right');
   }
+  // A language claimed or failed may be live with the old text: it is settled first, so the update covers it.
+  const unsettled = post.publications.filter((p) => p.channel === 'blog' && ['pending', 'failed'].includes(p.status));
+  if (rows.length && unsettled.length && fields.some(([f]) => f === 'briefing_md')) {
+    throw new ApiError(409, 'blog_unsettled', `Record the result of blog/${unsettled.map((p) => p.lang).join(', blog/')} first (${unsettled.map((p) => p.status).join(', ')}), then send this again with its text`);
+  }
   const missing = LANGS.filter((l) => rows.some((p) => p.lang === l) && !text(blog[l], BODY_MAX));
   // Only post_text changed (the article was right): no blog bodies needed.
   if (missing.length && (fields.some(([f]) => f === 'briefing_md') || Object.keys(blog).length)) {
@@ -155,8 +164,12 @@ export async function finishUpdate(db, id, body, session) {
       .prepare(`INSERT INTO post_events (post_id, from_status, to_status, actor, notes) SELECT ?3, ?4, ?4, ?5, ?6 WHERE ${done}`)
       .bind(id, now, post.id, post.status, session.actor, `update: ${summary}`.slice(0, 500)),
     db
-      .prepare(`UPDATE issues SET status = 'resolved', resolved_at = ?2, resolved_by = ?3, resolution = ?4 WHERE id = ?5 AND status IN ('open','in_progress') AND ${done}`)
-      .bind(id, now, session.actor, `Post updated: ${summary}`.slice(0, 1000), u.issue_id)
+      .prepare(`UPDATE issues SET status = 'resolved', resolved_at = ?2, resolved_by = ?3, resolution = ?4 WHERE id = ?5 AND status IN ('open','in_progress') AND last_seen_at <= ?6 AND ${done}`)
+      .bind(id, now, session.actor, `Post updated: ${summary}`.slice(0, 1000), u.issue_id, u.claimed_at),
+    // Reported again after this run's claim: that newer fact is not in the update, so the issue opens again.
+    db
+      .prepare(`UPDATE issues SET status = 'open', suggested_action = ?3 WHERE id = ?4 AND status = 'in_progress' AND last_seen_at > ?5 AND ${done}`)
+      .bind(id, now, `Post updated (${summary}), but this was reported again meanwhile: check what is new`.slice(0, 1000), u.issue_id, u.claimed_at)
   ];
   let res;
   try {

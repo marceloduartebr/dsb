@@ -268,6 +268,7 @@ function suggestedAction(code) {
       cover_host_invalid: 'Upload the cover to covers.duarte.top',
       publication_already_claimed: 'Another job already claimed or completed this publication; do not repeat it',
       removal_not_allowed: 'Only the queue app removes published posts; report the post as an issue (kind removal_suggested)',
+      blog_unsettled: 'Record the pending or failed blog language, then send the update result again',
       update_not_claimed: 'Claim the update again (POST /updates/:id/claim) and send its claimed_at as claim',
       post_removed: 'The post was removed; do not publish it on any channel'
     }[code] || 'Check the data sent and retry the operation'

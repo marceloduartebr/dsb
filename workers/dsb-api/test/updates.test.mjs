@@ -156,3 +156,20 @@ test('update the post: a request older than 24 h opens an issue in the sweep', a
   const i = (await call('GET', '/issues?kind=post_update_waiting')).body.items;
   assert.deepEqual(i.map((x) => [x.post_id, x.severity, x.stage]), [[id, 'warning', 'blog']]);
 });
+
+test('update the post: a fact reported during the update reopens the issue; an unsettled language blocks done', async () => {
+  const { call, take } = setup();
+  const { id, issue } = await seed(call, ['pt', 'es']);
+  const en = (await call('POST', '/publications', { post_id: id, channel: 'blog', lang: 'en' })).body.publication.id;
+  const u = (await call('POST', `/issues/${issue}/update-post`, {}, 'marcelo')).body.update.id;
+  const finish = await take(u);
+  await new Promise((r) => setTimeout(r, 5));
+  await call('POST', '/issues', { fingerprint: `stale:${id}`, kind: 'stale_text', severity: 'warning', stage: 'blog', summary: 'a second fact', post_id: id });
+  const body = { status: 'done', summary: 'first fact', briefing_md: '# new', post_text_unchanged: true, blog: { pt: 'p', es: 'e', en: 'n' } };
+  assert.equal((await finish(body)).body.error, 'blog_unsettled');
+  await call('POST', `/publications/${en}/result`, { status: 'published', url: 'https://dsb.duarte.top/en/blackboard', body: 'old en' });
+  assert.equal((await finish(body)).status, 200);
+  const i = await issueOf(call, issue);
+  assert.deepEqual([i.status, i.summary, i.update_status], ['open', 'a second fact', 'done']);
+  assert.match(i.suggested_action, /reported again meanwhile/);
+});
