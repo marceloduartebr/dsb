@@ -1,5 +1,5 @@
 ---
-title: "Blackboard queda fuera de línea en todo el mundo tras un acceso no autorizado"
+title: "Blackboard quedó fuera de línea en todo el mundo tras un acceso no autorizado"
 description: "La proveedora dice que pocos clientes fueron afectados directamente, pero la plataforma de enseñanza se apagó para todos."
 pubDate: 2026-12-28T17:02:52-03:00
 sourceName: "Blackboard (página de status)"
@@ -12,13 +12,15 @@ tags: ["incidente", "educacao", "terceiros", "saas"]
 
 **En una línea:** el acceso alcanzó a pocos clientes, según la proveedora, pero la contención detuvo a todos.
 
+**Actualización (29/12/2026):** Blackboard informó el 28 de diciembre, a las 8:35 hora de la costa este de EE. UU. (10:35 en Brasilia), que la plataforma fue restablecida para todos los clientes, excepto el número limitado afectado directamente por el incidente. La empresa atribuye el acceso no autorizado a un problema de configuración en el inicio de sesión único (SSO) y dice que los datos de esas instituciones pueden haber sido afectados. Fuera de ese grupo, afirma, no hubo acceso indebido a datos. El análisis forense independiente continúa. Fuente: [página de actualizaciones de Blackboard](https://www.blackboard.com/outage-updates).
+
 ## Qué ocurrió
 
-A las 4:47 del 26 de diciembre de 2026, hora de la costa este de EE. UU., Blackboard informó que investigaba un incidente de seguridad y que pondría su plataforma de enseñanza fuera de línea por precaución. La página de estado registra una interrupción total en las Américas, Europa, Oriente Medio, Asia-Pacífico y África.
+A las 4:47 del 26 de diciembre de 2026, hora de la costa este de EE. UU., Blackboard informó que investigaba un incidente de seguridad y que pondría su plataforma de enseñanza fuera de línea por precaución. La página de estado registró una interrupción total en las Américas, Europa, Oriente Medio, Asia-Pacífico y África.
 
-El día 27, la empresa dijo haber concluido la primera fase de la investigación y estar cerca de terminar la corrección. El restablecimiento comenzaría ese mismo día y llevaría de 24 a 36 horas para la mayoría de los clientes. Una parte de ellos tendrá que cambiar configuraciones antes de recuperar el acceso, aunque no haya sido afectada directamente.
+El día 27, la empresa dijo haber concluido la primera fase de la investigación y estar cerca de terminar la corrección. El restablecimiento comenzaría ese mismo día y llevaría de 24 a 36 horas para la mayoría de los clientes. Una parte de ellos tendría que cambiar configuraciones antes de recuperar el acceso, aunque no hubiera sido afectada directamente.
 
-Blackboard habla de acceso no autorizado y de un número limitado de clientes afectados directamente. No informó la causa, la autoría, los nombres de las instituciones ni si se accedió a datos personales. Dice que se pondrá en contacto con el cliente si concluye que su información fue afectada.
+Blackboard habla de acceso no autorizado y de un número limitado de clientes afectados directamente. La causa señalada es un problema de configuración en el inicio de sesión único. La empresa no informó la autoría, los nombres de las instituciones ni qué tipos de datos pueden haber sido afectados. Dice que ya contactó a las instituciones que considera afectadas directamente.
 
 En Bélgica, KU Leuven y otras instituciones quedaron sin la plataforma en el período de estudio para los exámenes de enero. La Universidad China de Hong Kong también reportó la indisponibilidad.
 
@@ -32,10 +34,10 @@ Está además la obligación de notificar. En general, la universidad es la resp
 
 | Vector | Evidencia pública | Gravedad |
 | --- | --- | --- |
-| Acceso no autorizado | Confirmado por Blackboard; causa no informada | Alta |
-| Indisponibilidad global | Interrupción total en las regiones de la página de estado | Alta |
-| Datos de alumnos y profesores | Acceso no confirmado ni descartado | En investigación |
-| Configuraciones de clientes | Cambio exigido a una parte de ellos antes del restablecimiento | Media |
+| Acceso no autorizado | Confirmado por Blackboard; atribuido a un problema de configuración en el SSO | Alta |
+| Indisponibilidad global | Servicio restablecido el 28/12, excepto para los clientes afectados directamente | Media |
+| Datos de alumnos y profesores | Pueden haber sido afectados en un número limitado de instituciones; tipos de datos no informados | En investigación |
+| Configuraciones de clientes | Cambio exigido a una parte de ellos; hay instrucciones de Blackboard para actualizar el SAML | Media |
 
 ## Qué hacer esta semana
 

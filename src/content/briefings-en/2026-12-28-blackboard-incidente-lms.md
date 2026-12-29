@@ -1,5 +1,5 @@
 ---
-title: "Blackboard goes offline worldwide after unauthorized access"
+title: "Blackboard went offline worldwide after unauthorized access"
 description: "The vendor says few customers were directly affected, but the learning platform was shut down for everyone."
 pubDate: 2026-12-28T17:02:52-03:00
 sourceName: "Blackboard (página de status)"
@@ -12,13 +12,15 @@ tags: ["incidente", "educacao", "terceiros", "saas"]
 
 **In one line:** the access reached few customers, according to the vendor, but containment stopped everyone.
 
+**Update (Dec 29, 2026):** Blackboard said on December 28, at 8:35 a.m. US Eastern time (10:35 a.m. in Brasília), that the platform had been restored for all customers except the limited number directly impacted by the incident. The company attributes the unauthorized access to a configuration issue in single sign-on (SSO) and says those institutions' data may have been affected. Outside that group, it says, no unauthorized access to data occurred. The independent forensic analysis continues. Source: [Blackboard outage updates page](https://www.blackboard.com/outage-updates).
+
 ## What happened
 
-At 4:47 a.m. US Eastern time on December 26, 2026, Blackboard said it was investigating a security incident and would take its learning platform offline as a precaution. The status page shows a full outage in the Americas, Europe, the Middle East, Asia-Pacific and Africa.
+At 4:47 a.m. US Eastern time on December 26, 2026, Blackboard said it was investigating a security incident and would take its learning platform offline as a precaution. The status page showed a full outage in the Americas, Europe, the Middle East, Asia-Pacific and Africa.
 
-On the 27th, the company said it had completed the first phase of the investigation and was close to finishing remediation. Restoration was to begin that same day and take 24 to 36 hours for most customers. Some of them will have to change settings before regaining access, even if they were not directly affected.
+On the 27th, the company said it had completed the first phase of the investigation and was close to finishing remediation. Restoration was to begin that same day and take 24 to 36 hours for most customers. Some of them would have to change settings before regaining access, even if they were not directly affected.
 
-Blackboard refers to unauthorized access and a limited number of directly affected customers. It did not disclose the cause, who was responsible, the names of the institutions or whether personal data was accessed. It says it will contact a customer if it concludes that their information was affected.
+Blackboard refers to unauthorized access and a limited number of directly affected customers. The cause it cites is a configuration issue in single sign-on. It did not disclose who was responsible, the names of the institutions or which types of data may have been affected. It says it has already contacted the institutions it believes were directly impacted.
 
 In Belgium, KU Leuven and other institutions were left without the platform during the study period for January exams. The Chinese University of Hong Kong also reported the outage.
 
@@ -32,10 +34,10 @@ There is also the duty to notify. In general, the university is the data control
 
 | Vector | Public evidence | Severity |
 | --- | --- | --- |
-| Unauthorized access | Confirmed by Blackboard; cause not disclosed | High |
-| Global outage | Full outage in the regions on the status page | High |
-| Student and faculty data | Access neither confirmed nor ruled out | Under investigation |
-| Customer settings | Change required from some of them before restoration | Medium |
+| Unauthorized access | Confirmed by Blackboard; attributed to an SSO configuration issue | High |
+| Global outage | Service restored on Dec 28, except for directly impacted customers | Medium |
+| Student and faculty data | May have been affected at a limited number of institutions; data types not disclosed | Under investigation |
+| Customer settings | Change required from some of them; Blackboard has instructions for updating SAML | Medium |
 
 ## What to do this week
 
