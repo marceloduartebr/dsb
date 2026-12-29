@@ -1,6 +1,6 @@
 ---
 title: "University of Arizona shuts off all single sign-on systems after Christmas incident"
-description: "Email, Wi-Fi, Zoom and the course platform are down, with no definitive timeline for their return and no answer on personal data."
+description: "Email, Wi-Fi and single sign-on systems remain offline. Classes have a temporary solution, and the university cannot confirm whether financial data was stolen."
 pubDate: 2026-12-29T08:34:09-03:00
 sourceName: "University of Arizona"
 sourceUrl: "https://it.arizona.edu/incident"
@@ -12,13 +12,15 @@ tags: ["universidade", "identidade", "educacao", "indisponibilidade", "estados-u
 
 **In one line:** blocking single sign-on contains the incident, but does not say which data was within its reach.
 
+**Update (Dec 29, 2026):** in a [December 28 statement, at 6:55 p.m. local time](https://it.arizona.edu/incident) (10:55 p.m. in Brasília), the university said a temporary solution allows winter session classes to start on Tuesday the 29th. The UAWiFi network and systems that require a NetID remain offline, and Campus Health is temporarily closed. The institution says that, at this time, it cannot confirm whether any personal financial information was stolen.
+
 ## What happened
 
 The University of Arizona said it suffered a cybersecurity incident on Thursday, December 24. On the 26th, it announced that, as a precaution, it had removed access to systems that require a NetID and password.
 
-Microsoft 365 applications (Outlook, Teams, SharePoint and OneNote), Zoom, Box, UAccess, EDGE Learning and the Brightspace course platform are unavailable, as is the UAWiFi network. In its 7:40 p.m. local time update on December 27, the university said winter session classes will be briefly delayed and that it cannot provide a definitive timeline for restoration.
+Microsoft 365 applications (Outlook, Teams, SharePoint and OneNote), Zoom, Box, UAccess, EDGE Learning and the Brightspace course platform are unavailable, as is the UAWiFi network. In its 7:40 p.m. local time update on December 27, the university said winter session classes would be briefly delayed and that it could not provide a definitive timeline for restoring systems.
 
-The investigation is in its early stages, with support from outside experts. The cause has not been disclosed, and the university has not said whether personal data was accessed. It asked students and employees to report suspicious emails and Duo authentication prompts they did not initiate.
+The investigation is ongoing, with support from outside experts. The cause has not been disclosed, and the university says it cannot confirm whether personal financial information was stolen. It asked students and employees to report suspicious emails and Duo authentication prompts they did not initiate.
 
 ## Why it matters
 
@@ -31,8 +33,8 @@ The date matters too. Incidents on holidays find reduced teams, and the time nee
 | Vector | Public evidence | Severity |
 | --- | --- | --- |
 | Concentration in a single login | All NetID systems were blocked | High |
-| Unavailability | Classes delayed, email and Wi-Fi down, no definitive timeline | High |
-| Exposure of personal data | Not disclosed; investigation in its early stages | To be confirmed |
+| Unavailability | Email and UAWiFi offline, Campus Health closed, classes on a temporary solution | High |
+| Exposure of personal data | Not confirmed; the university cannot say whether financial data was stolen | To be confirmed |
 
 ## What to do this week
 
