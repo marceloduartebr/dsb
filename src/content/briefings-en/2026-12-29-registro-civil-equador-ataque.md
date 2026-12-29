@@ -1,6 +1,6 @@
 ---
 title: "Cyberattack halts issuance of ID cards and passports in Ecuador"
-description: "The Civil Registry suspends services in the country and at consulates, extends expired ID cards and is still assessing whether information was affected."
+description: "The Civil Registry suspends services in the country and at consulates, extends expired ID cards and, on December 28, rules out a breach of citizens' data."
 pubDate: 2026-12-29T08:34:09-03:00
 sourceName: "El Universo"
 sourceUrl: "https://www.eluniverso.com/comunidad/ecuador/ataque-cibernetico-al-registro-civil-deja-suspendidos-los-tramites-de-cedulas-y-pasaportes-en-ecuador-nota/"
@@ -10,7 +10,9 @@ pais: ec
 tags: ["ciberataque", "equador", "setor-publico", "identidade"]
 ---
 
-**In one line:** Ecuador worked around the missing document by extending a deadline, but still cannot say whether the data behind it was affected.
+**In one line:** Ecuador worked around the missing document by extending a deadline, and the agency says the data behind it was not breached.
+
+**Update (Dec 29, 2026):** in a [December 28 statement](https://www.registrocivil.gob.ec/el-registro-civil-del-ecuador-descarta-la-vulneracion-de-datos-de-los-ciudadanos/), the Civil Registry ruled out a breach of citizens' data. According to the agency, analysis by its teams and the Armed Forces Cyber Defense Command (COCIBER) concluded that personal data was not breached and found no duplication of the databases. Information on the alleged perpetrators will be handed to the Public Prosecutor's Office. Services are still being restored, with no date given.
 
 ## What happened
 
@@ -23,7 +25,7 @@ Ecuador's Civil Registry (Digercic) said its technology infrastructure suffered 
 
 The agency filed a complaint with the Public Prosecutor's Office and says service will return gradually, when security conditions allow. There is no date. On the morning of Monday the 28th, El Mercurio found that services were still halted in Cuenca.
 
-The Civil Registry has not confirmed a leak. Teams are still assessing the scope of the attack and possible effects on institutional information. The method and those responsible have not been disclosed.
+In its first statement, the Civil Registry said it was still assessing the scope of the attack and possible effects on institutional information. On the 28th, it ruled out a breach of personal data. The method and those responsible have not been disclosed.
 
 ## Why it matters
 
@@ -36,7 +38,7 @@ There is also a difference between restoring the service and knowing the scope o
 | Vector | Public evidence | Severity |
 | --- | --- | --- |
 | Unavailability of an essential service | ID cards, passports and virtual agency suspended, with no return date | High |
-| Exposure of identity data | Not confirmed; assessment under way | Open |
+| Exposure of identity data | Ruled out by the Civil Registry on December 28, after analysis with COCIBER | To be monitored |
 | Scams using the incident as bait | No official case cited; plausible risk while procedures are halted | Medium |
 
 ## What to do this week

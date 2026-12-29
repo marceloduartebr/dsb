@@ -1,6 +1,6 @@
 ---
 title: "Ciberataque para a emissão de cédulas e passaportes no Equador"
-description: "Registro Civil suspende serviços no país e nos consulados, prorroga cédulas vencidas e ainda avalia se informações foram afetadas."
+description: "Registro Civil suspende serviços no país e nos consulados, prorroga cédulas vencidas e, em 28/12, descarta violação de dados dos cidadãos."
 pubDate: 2026-12-29T08:34:09-03:00
 sourceName: "El Universo"
 sourceUrl: "https://www.eluniverso.com/comunidad/ecuador/ataque-cibernetico-al-registro-civil-deja-suspendidos-los-tramites-de-cedulas-y-pasaportes-en-ecuador-nota/"
@@ -10,7 +10,9 @@ pais: ec
 tags: ["ciberataque", "equador", "setor-publico", "identidade"]
 ---
 
-**Em uma linha:** o Equador contornou a falta do documento com uma prorrogação de prazo, mas ainda não sabe dizer se os dados por trás dele foram afetados.
+**Em uma linha:** o Equador contornou a falta do documento com uma prorrogação de prazo, e o órgão afirma que os dados por trás dele não foram violados.
+
+**Atualização (29/12/2026):** em [comunicado de 28 de dezembro](https://www.registrocivil.gob.ec/el-registro-civil-del-ecuador-descarta-la-vulneracion-de-datos-de-los-ciudadanos/), o Registro Civil descartou a violação de dados dos cidadãos. Segundo o órgão, a análise de suas equipes e do Comando de Ciberdefesa das Forças Armadas (COCIBER) concluiu que os dados pessoais não foram violados e não identificou duplicação das bases. Informações sobre os supostos responsáveis serão entregues ao Ministério Público. Os serviços ainda estão sendo restabelecidos, sem data informada.
 
 ## O que aconteceu
 
@@ -23,7 +25,7 @@ O Registro Civil do Equador (Digercic) informou que sua infraestrutura tecnológ
 
 O órgão apresentou denúncia ao Ministério Público e diz que o atendimento voltará aos poucos, quando houver condições de segurança. Não há data. Na manhã de segunda-feira, 28, o El Mercurio constatou que os serviços continuavam parados em Cuenca.
 
-O Registro Civil não confirmou vazamento. As equipes ainda avaliam o alcance do ataque e as possíveis afetações à informação institucional. O método e a autoria não foram divulgados.
+No primeiro comunicado, o Registro Civil dizia que ainda avaliava o alcance do ataque e as possíveis afetações à informação institucional. No dia 28, descartou a violação de dados pessoais. O método e a autoria não foram divulgados.
 
 ## Por que importa
 
@@ -36,7 +38,7 @@ Também há uma diferença entre recuperar o serviço e conhecer o alcance sobre
 | Vetor | Evidência pública | Gravidade |
 | --- | --- | --- |
 | Indisponibilidade de serviço essencial | Cédulas, passaportes e agência virtual suspensos, sem data de retorno | Alta |
-| Exposição de dados de identidade | Não confirmada; avaliação em andamento | Em aberto |
+| Exposição de dados de identidade | Descartada pelo Registro Civil em 28/12, após análise com o COCIBER | A acompanhar |
 | Golpes que usam o incidente como isca | Nenhum caso oficial citado; risco plausível com os trâmites parados | Média |
 
 ## O que fazer nesta semana

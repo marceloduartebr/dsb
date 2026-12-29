@@ -1,6 +1,6 @@
 ---
 title: "Un ciberataque detiene la emisión de cédulas y pasaportes en Ecuador"
-description: "El Registro Civil suspende servicios en el país y en los consulados, prorroga cédulas vencidas y aún evalúa si hubo información afectada."
+description: "El Registro Civil suspende servicios en el país y en los consulados, prorroga cédulas vencidas y, el 28/12, descarta la vulneración de datos de los ciudadanos."
 pubDate: 2026-12-29T08:34:09-03:00
 sourceName: "El Universo"
 sourceUrl: "https://www.eluniverso.com/comunidad/ecuador/ataque-cibernetico-al-registro-civil-deja-suspendidos-los-tramites-de-cedulas-y-pasaportes-en-ecuador-nota/"
@@ -10,7 +10,9 @@ pais: ec
 tags: ["ciberataque", "equador", "setor-publico", "identidade"]
 ---
 
-**En una línea:** Ecuador sorteó la falta del documento con una prórroga de plazo, pero todavía no sabe decir si los datos que hay detrás fueron afectados.
+**En una línea:** Ecuador sorteó la falta del documento con una prórroga de plazo, y el organismo afirma que los datos que hay detrás no fueron vulnerados.
+
+**Actualización (29/12/2026):** en un [comunicado del 28 de diciembre](https://www.registrocivil.gob.ec/el-registro-civil-del-ecuador-descarta-la-vulneracion-de-datos-de-los-ciudadanos/), el Registro Civil descartó la vulneración de datos de los ciudadanos. Según el organismo, el análisis de sus equipos y del Comando de Ciberdefensa de las Fuerzas Armadas (COCIBER) concluyó que los datos personales no fueron vulnerados y no identificó duplicación de las bases. La información sobre los presuntos responsables será entregada a la Fiscalía. Los servicios aún se están restableciendo, sin fecha informada.
 
 ## Qué ocurrió
 
@@ -23,7 +25,7 @@ El Registro Civil de Ecuador (Digercic) informó que su infraestructura tecnoló
 
 El organismo presentó una denuncia ante la Fiscalía y dice que la atención volverá de forma gradual, cuando haya condiciones de seguridad. No hay fecha. En la mañana del lunes 28, El Mercurio constató que los servicios seguían detenidos en Cuenca.
 
-El Registro Civil no confirmó una filtración. Los equipos aún evalúan el alcance del ataque y las posibles afectaciones a la información institucional. El método y la autoría no fueron divulgados.
+En su primer comunicado, el Registro Civil decía que aún evaluaba el alcance del ataque y las posibles afectaciones a la información institucional. El día 28 descartó la vulneración de datos personales. El método y la autoría no fueron divulgados.
 
 ## Por qué importa
 
@@ -36,7 +38,7 @@ También hay una diferencia entre recuperar el servicio y conocer el alcance sob
 | Vector | Evidencia pública | Gravedad |
 | --- | --- | --- |
 | Indisponibilidad de un servicio esencial | Cédulas, pasaportes y agencia virtual suspendidos, sin fecha de regreso | Alta |
-| Exposición de datos de identidad | No confirmada; evaluación en curso | Abierta |
+| Exposición de datos de identidad | Descartada por el Registro Civil el 28/12, tras un análisis con el COCIBER | En seguimiento |
 | Estafas que usan el incidente como anzuelo | Ningún caso oficial citado; riesgo plausible con los trámites detenidos | Media |
 
 ## Qué hacer esta semana
