@@ -1,6 +1,6 @@
 ---
-title: "Escritório de advocacia Darrois confirma ciberataque; grupo ameaça publicar arquivos no dia 29"
-description: "Banca parisiense apresentou queixa criminal e avisa clientes, mas não confirma roubo de dados. O Anubis alega ter levado quase 1 TB."
+title: "Escritório de advocacia Darrois confirma ciberataque; Anubis começou a publicar arquivos, diz SecurityLab"
+description: "Banca parisiense apresentou queixa criminal e avisa clientes, mas não confirma roubo de dados. O Anubis alega ter levado quase 1 TB; a autenticidade dos arquivos não foi verificada."
 pubDate: 2026-12-29T17:04:32-03:00
 sourceName: "The Record"
 sourceUrl: "https://therecord.media/france-cyberattack-ransomware-anubis"
@@ -10,12 +10,14 @@ pais: eu
 tags: ["ransomware", "juridico", "franca", "terceiros"]
 ---
 
-**Em uma linha:** o ataque está confirmado, o roubo de dados não, e o prazo dado pelos criminosos vence em 29 de dezembro.
+**Em uma linha:** o ataque está confirmado, o roubo de dados não, e os criminosos começaram a publicar arquivos em 29 de dezembro, segundo o SecurityLab.
+
+**Atualização (30/12/2026):** o Anubis começou a publicar arquivos que diz ter levado do escritório, segundo reportagem do site russo SecurityLab de 29 de dezembro (10h52 no horário de Brasília). A parte da lista visível em uma captura de tela soma mais de 60 GiB; a publicação dos 991 GB alegados não foi confirmada. A autenticidade do material não foi verificada de forma independente. O Meduza também noticiou o início da publicação, citando o SecurityLab.
 
 ## O que aconteceu
 O Darrois Villey Maillot Brochier, escritório de direito empresarial de Paris, confirmou em 26 de dezembro que sofreu um ciberataque. A banca apresentou queixa criminal e diz que está informando os clientes diretamente. O Ministério Público de Paris confirmou à imprensa local que há investigação.
 
-O grupo de ransomware Anubis havia reivindicado o ataque em 24 de dezembro. Alega ter levado 991 GB, com peças de processos criminais, contratos confidenciais e documentos de fusões e aquisições, e ameaça publicar tudo no dia 29. A empresa não confirmou roubo de dados nem atribuiu o ataque a um grupo. Volume e autenticidade não foram verificados de forma independente.
+O grupo de ransomware Anubis havia reivindicado o ataque em 24 de dezembro. Alega ter levado 991 GB, com peças de processos criminais, contratos confidenciais e documentos de fusões e aquisições, e ameaçava publicar tudo no dia 29. A empresa não confirmou roubo de dados nem atribuiu o ataque a um grupo. Volume e autenticidade não foram verificados de forma independente.
 
 O escritório também alertou que pessoas estão se passando por seus sócios para obter informações ou induzir destinatários a assinar documentos.
 
@@ -28,7 +30,7 @@ Um escritório de advocacia reúne o que várias empresas têm de mais sensível
 | Vetor | Evidência pública | Gravidade |
 | --- | --- | --- |
 | Falsos sócios pedindo dados ou assinaturas | Alerta publicado pelo próprio escritório | Alta |
-| Publicação de documentos de clientes | Alegação do Anubis, não confirmada pela empresa | Alta, se confirmada |
+| Publicação de documentos de clientes | Início da publicação relatado pelo SecurityLab; autenticidade não verificada e roubo não confirmado pela empresa | Alta, se confirmada |
 | Vetor de entrada | Não divulgado | Indefinida |
 
 ## O que fazer nesta semana

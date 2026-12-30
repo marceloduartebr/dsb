@@ -1,6 +1,6 @@
 ---
-title: "El bufete de abogados Darrois confirma un ciberataque; un grupo amenaza con publicar archivos el día 29"
-description: "La firma parisina presentó una denuncia penal y avisa a sus clientes, pero no confirma el robo de datos. Anubis alega haberse llevado casi 1 TB."
+title: "El bufete de abogados Darrois confirma un ciberataque; Anubis empezó a publicar archivos, dice SecurityLab"
+description: "La firma parisina presentó una denuncia penal y avisa a sus clientes, pero no confirma el robo de datos. Anubis alega haberse llevado casi 1 TB; la autenticidad de los archivos no fue verificada."
 pubDate: 2026-12-29T17:04:32-03:00
 sourceName: "The Record"
 sourceUrl: "https://therecord.media/france-cyberattack-ransomware-anubis"
@@ -10,12 +10,14 @@ pais: eu
 tags: ["ransomware", "juridico", "franca", "terceiros"]
 ---
 
-**En una línea:** el ataque está confirmado, el robo de datos no, y el plazo dado por los criminales vence el 29 de diciembre.
+**En una línea:** el ataque está confirmado, el robo de datos no, y los criminales empezaron a publicar archivos el 29 de diciembre, según SecurityLab.
+
+**Actualización (30/12/2026):** Anubis empezó a publicar archivos que dice haberse llevado del bufete, según un artículo del sitio ruso SecurityLab del 29 de diciembre (10:52, hora de Brasilia). La parte de la lista visible en una captura de pantalla suma más de 60 GiB; la publicación de los 991 GB alegados no fue confirmada. La autenticidad del material no fue verificada de forma independiente. Meduza también informó del inicio de la publicación, citando a SecurityLab.
 
 ## Qué ocurrió
 Darrois Villey Maillot Brochier, bufete de derecho empresarial de París, confirmó el 26 de diciembre que sufrió un ciberataque. La firma presentó una denuncia penal y dice que está informando directamente a sus clientes. La Fiscalía de París confirmó a la prensa local que hay una investigación.
 
-El grupo de ransomware Anubis se había atribuido el ataque el 24 de diciembre. Alega haberse llevado 991 GB, con piezas de procesos penales, contratos confidenciales y documentos de fusiones y adquisiciones, y amenaza con publicar todo el día 29. La firma no confirmó el robo de datos ni atribuyó el ataque a un grupo. El volumen y la autenticidad no fueron verificados de forma independiente.
+El grupo de ransomware Anubis se había atribuido el ataque el 24 de diciembre. Alega haberse llevado 991 GB, con piezas de procesos penales, contratos confidenciales y documentos de fusiones y adquisiciones, y amenazaba con publicar todo el día 29. La firma no confirmó el robo de datos ni atribuyó el ataque a un grupo. El volumen y la autenticidad no fueron verificados de forma independiente.
 
 El bufete también alertó de que hay personas que se hacen pasar por sus socios para obtener información o inducir a los destinatarios a firmar documentos.
 
@@ -28,7 +30,7 @@ Un bufete de abogados reúne lo más sensible de varias empresas: negociaciones 
 | Vector | Evidencia pública | Gravedad |
 | --- | --- | --- |
 | Falsos socios que piden datos o firmas | Alerta publicada por el propio bufete | Alta |
-| Publicación de documentos de clientes | Alegación de Anubis, no confirmada por la firma | Alta, si se confirma |
+| Publicación de documentos de clientes | Inicio de la publicación informado por SecurityLab; autenticidad no verificada y robo no confirmado por la firma | Alta, si se confirma |
 | Vector de entrada | No divulgado | Indefinida |
 
 ## Qué hacer esta semana
