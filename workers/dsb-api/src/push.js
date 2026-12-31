@@ -195,7 +195,7 @@ export async function newPostPush(db, post, now) {
 
 /** A link request Marcelo sent was answered (done → the post; refused → the reason). Agents' requests: no push. */
 export async function linkAnswerPush(db, req, now) {
-  if (!req || ['grok', 'claude'].includes(String(req.requested_by || '').toLowerCase())) return;
+  if (!req || ['grok', 'claude', 'muse'].includes(String(req.requested_by || '').toLowerCase())) return;
   if ((await pushSettings(db)).link_answer === 'off') return;
   if (req.status === 'done') {
     return enqueue(db, { kind: 'link_answer', dedup_key: `link:${req.id}`, title: `Your link became #${req.post_id}`, body: String(req.url || '').slice(0, 150), url: `/?f=new#p-${req.post_id}` }, now);

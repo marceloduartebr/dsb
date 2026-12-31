@@ -43,7 +43,7 @@ import { actOnX, followUp, ownHandle } from './xself.js';
  *  GET   /plan/stale                       approved posts past the plan's business-day limit
  *  GET   /plan/burst-advice                posts that go stale before a round picks them, and the burst that saves them
  *  POST  /plan/publish-now                 {post_id} DSB Admin only: marks the post high priority
- *  POST  /intake/requests                  {url, note} ad hoc link for the next intake run (X-23)
+ *  POST  /intake/requests                  {url, note} ad hoc link for the next intake run (X-23); Muse may use only this and /dedup
  *  GET   /intake/requests?status=open,claimed
  *  POST  /intake/requests/:id/claim        → claimed (a claim older than 2 h is taken over)
  *  POST  /intake/requests/:id/result       {status: done, post_id} | {status: refused, reason}
@@ -105,8 +105,10 @@ export async function handle(request, env, ctx) {
   } catch (e) {
     if (e instanceof ApiError) {
       let issue = null;
-      // update_pending is an expected answer (the post waits for its new text), not a problem to report.
-      if (method !== 'GET' && e.status !== 404 && e.code !== 'update_pending') {
+      // Expected answers, not problems to report: update_pending (the post waits for its new text) and a link from
+      // Muse that is already covered or waiting.
+      const expected = e.code === 'update_pending' || (session.scope === 'muse' && e.status === 409);
+      if (method !== 'GET' && e.status !== 404 && !expected) {
         const pid = postId ?? (await postOfRequest(db, parts, body));
         issue = await recordRejection(db, { error: e, route, session, body, postId: pid });
       }

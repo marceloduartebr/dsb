@@ -5,6 +5,9 @@ import { checkDedup } from './posts.js';
 
 /** Ad hoc curation requests (X-23): open → claimed → done (post_id) | refused (reason). */
 
+/** SQL condition on posts p: the post was written from a link Muse sent. */
+export const FROM_MUSE = `p.id IN (SELECT q.post_id FROM intake_requests q WHERE q.status = 'done' AND q.requested_by = 'muse')`;
+
 const STATUSES = ['open', 'claimed', 'done', 'refused'];
 const STALE_CLAIM_DAYS = 2 / 24; // a claim older than 2 h can be taken again (the run died)
 
@@ -26,8 +29,22 @@ export async function createRequest(db, body, session) {
     throw new ApiError(409, c.status === 'discarded' ? 'subject_discarded' : 'subject_already_covered',
       `Link already covered by #${c.id} (${c.status}): ${c.topic}`, { collisions: dedup.collisions });
   }
-  const live = await db.prepare(`SELECT id, status FROM intake_requests WHERE url = ?1 AND status IN ('open','claimed')`).bind(url).first();
+  const live = await db.prepare(`SELECT id, status, requested_by FROM intake_requests WHERE url = ?1 AND status IN ('open','claimed')`).bind(url).first();
+  // Marcelo sends a link Muse already queued and no run has taken: it becomes his (answer push, metrics) and drops Muse's note.
+  if (live && live.requested_by === 'muse' && live.status === 'open' && !dedup.generic_url && session.agent === 'user') {
+    const his = await db
+      .prepare(`UPDATE intake_requests SET requested_by = ?2, note = ?3, updated_at = ?4 WHERE id = ?1 AND status = 'open' RETURNING *`)
+      .bind(live.id, session.actor, nz(n), nowIso())
+      .first();
+    if (his) return his;
+  }
   if (live) throw new ApiError(409, 'intake_already_open', `Link already waiting as request #${live.id} (${live.status})`, { request_id: live.id });
+  // Muse sends links on its own and cannot read the list: a link already refused is answered with the reason.
+  // Not for a generic page (the KEV catalog): it carries a different story each time.
+  if (session.scope === 'muse' && !dedup.generic_url) {
+    const no = await db.prepare(`SELECT id, reason FROM intake_requests WHERE url = ?1 AND status = 'refused' ORDER BY id DESC LIMIT 1`).bind(url).first();
+    if (no) throw new ApiError(409, 'intake_refused', `Link already refused in request #${no.id}: ${no.reason}`, { request_id: no.id });
+  }
   return db
     .prepare(`INSERT INTO intake_requests (url, note, requested_by) VALUES (?1, ?2, ?3) RETURNING *`)
     .bind(url, nz(n), session.actor)

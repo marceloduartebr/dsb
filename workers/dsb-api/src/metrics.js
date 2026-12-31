@@ -1,5 +1,7 @@
 /** GET /metrics?weeks=8 — read-only throughput for the admin Metrics tab (X-16). Weeks start on Monday, BRT. */
 
+import { FROM_MUSE } from './intake.js';
+
 const WEEK = (col) => `date(${col}, '-3 hours', 'weekday 0', '-6 days')`;
 
 function median(list) {
@@ -15,10 +17,11 @@ export async function metrics(db, q) {
   const rows = async (sql) => (await db.prepare(sql).all()).results || [];
 
   const [curated, published, closed, covers, timings, queue] = await Promise.all([
-    // A post written from a link Marcelo sent for review counts as his, whoever wrote it.
+    // A post written from a link counts for who sent it, whoever wrote it: Marcelo first, then Muse.
     rows(`SELECT ${WEEK('p.added_at')} AS week,
                  CASE WHEN EXISTS (SELECT 1 FROM intake_requests r WHERE r.post_id = p.id AND r.status = 'done'
-                                   AND r.requested_by NOT IN ('grok','claude')) THEN 'user' ELSE p.added_by END AS added_by,
+                                   AND r.requested_by NOT IN ('grok','claude','muse')) THEN 'user'
+                      WHEN ${FROM_MUSE} THEN 'muse' ELSE p.added_by END AS added_by,
                  COUNT(*) AS n FROM posts p
           WHERE ${WEEK('p.added_at')} >= ${since} GROUP BY 1, 2`),
     rows(`SELECT ${WEEK('published_at')} AS week, channel, COUNT(*) AS n FROM publications
@@ -41,7 +44,7 @@ export async function metrics(db, q) {
     if (!out.has(w)) {
       out.set(w, {
         week: w,
-        curated: { total: 0, grok: 0, claude: 0, user: 0, research: 0 },
+        curated: { total: 0, grok: 0, claude: 0, muse: 0, user: 0, research: 0 },
         published: { blog: 0, linkedin: 0, x: 0 },
         discarded: 0,
         removed: 0,

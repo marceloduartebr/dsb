@@ -12,11 +12,21 @@ const READS = new Set([
 ]);
 const WRITES = new Set(['POST /posts', 'POST /issues', 'POST /intake/requests/:id/claim', 'POST /intake/requests/:id/result']);
 
+/**
+ * Muse (TOKEN_MUSE, Meta's agent) is a contributor: it checks for duplicates and leaves a link with a note. A Claude
+ * run reviews the link; Muse never writes, approves or publishes.
+ */
+const MUSE_ROUTES = new Set(['GET /dedup', 'POST /intake/requests']);
+
 const deny = (what) => {
   throw new ApiError(403, 'scope_x', `The X token cannot ${what}`);
 };
 
 export async function checkScope(session, { route, body, id, db }) {
+  if (session && session.scope === 'muse') {
+    if (MUSE_ROUTES.has(route)) return;
+    throw new ApiError(403, 'scope_muse', `The Muse token cannot use ${route}`);
+  }
   if (!session || session.scope !== 'x') return;
   if (READS.has(route) || WRITES.has(route)) return;
   if (route === 'POST /schedule/claim') {
