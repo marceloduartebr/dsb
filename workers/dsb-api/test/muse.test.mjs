@@ -90,3 +90,17 @@ test('Muse: the weekly metrics count its posts as muse, not as Marcelo', async (
   assert.equal(curated.user, 1);
   assert.equal(curated.total, 2);
 });
+
+test('Muse: a refused link is not queued again; it gets the reason, and Marcelo can still send it', async () => {
+  const { call, rows } = setup();
+  const url = 'https://example.com/weak';
+  const { id } = (await call('POST', '/intake/requests', { url }, 'muse')).body.request;
+  await call('POST', `/intake/requests/${id}/claim`);
+  await call('POST', `/intake/requests/${id}/result`, { status: 'refused', reason: 'sem fato verificável' });
+  const again = await call('POST', '/intake/requests', { url }, 'muse');
+  assert.equal(again.status, 409);
+  assert.equal(again.body.error, 'intake_refused');
+  assert.match(again.body.message, /sem fato verificável/);
+  assert.deepEqual(await rows('SELECT * FROM issues'), []);
+  assert.equal((await call('POST', '/intake/requests', { url }, 'marcelo')).status, 201);
+});
