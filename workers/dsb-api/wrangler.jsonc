@@ -11,6 +11,7 @@
 //   (deploy with --env stg). Used by dsb-queue-stg and dsb-auditor-stg. Its secrets come from the
 //   Pass entries "DSB API STG - INTERNAL_TOKEN / TOKEN_GROK / TOKEN_CLAUDE", never the production ones.
 // - Secrets: INTERNAL_TOKEN, TOKEN_GROK, TOKEN_CLAUDE (at least 24 characters). Never put tokens here.
+//   TOKEN_MUSE (optional): Muse's limited key, dedup check and link requests only (src/scope.js).
 //   WEIR_WEBHOOK_SECRET: the whsec_ secret of the Weir webhook that feeds POST /webhooks/weir (migration 0014).
 //   Same value on both workers: production relays each verified delivery to STG (var WEIR_FORWARD_URL).
 {

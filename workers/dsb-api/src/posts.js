@@ -1,10 +1,11 @@
+import { FROM_MUSE } from './intake.js';
 import { newPostPush } from './push.js';
 import { dropPostUpdates } from './updates.js';
 import { ApiError, nowIso, nz, constraintError } from './http.js';
 import { validateNewPost, postKeys, normalizeUrl, validateCves, validateCover, validateRelatedUrls, validateStoryKey, storyRoot, isGenericUrl, EDITABLE, TRANSITIONS, STATUSES, TYPES } from './rules.js';
 
 export async function getPost(db, id, { full = true } = {}) {
-  const p = await db.prepare('SELECT * FROM posts WHERE id = ?1').bind(id).first();
+  const p = await db.prepare(`SELECT p.*, CASE WHEN ${FROM_MUSE} THEN 'muse' END AS link_from FROM posts p WHERE p.id = ?1`).bind(id).first();
   if (!p) throw new ApiError(404, 'not_found', 'Post not found');
   if (!full) return p;
   const [keys, pubs] = await Promise.all([
@@ -39,6 +40,7 @@ export async function listPosts(db, params) {
   const r = await db
     .prepare(
       `SELECT v.*, p.source_url, p.source_name, p.added_by, p.added_at, p.approved_at, p.follow_up_of,
+              CASE WHEN ${FROM_MUSE} THEN 'muse' END AS link_from,
               p.image_source, p.post_text, p.approval_notes, p.discard_reason, p.removal_reason, p.removed_at,
               (SELECT b.published_at FROM publications b
                 WHERE b.post_id = p.id AND b.channel = 'blog' AND b.lang = 'pt' AND b.status = 'published') AS blog_published_at

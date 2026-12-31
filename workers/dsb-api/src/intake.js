@@ -5,6 +5,9 @@ import { checkDedup } from './posts.js';
 
 /** Ad hoc curation requests (X-23): open → claimed → done (post_id) | refused (reason). */
 
+/** SQL condition on posts p: the post was written from a link Muse sent. */
+export const FROM_MUSE = `p.id IN (SELECT q.post_id FROM intake_requests q WHERE q.status = 'done' AND q.requested_by = 'muse')`;
+
 const STATUSES = ['open', 'claimed', 'done', 'refused'];
 const STALE_CLAIM_DAYS = 2 / 24; // a claim older than 2 h can be taken again (the run died)
 

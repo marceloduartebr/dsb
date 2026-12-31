@@ -8,6 +8,7 @@ Data Security Briefing queue rules on Cloudflare D1. After cutover it is the onl
 - No cron of its own (the account is at the cron limit of the free plan).
 - Apps: Service Binding with header `x-internal-token` (secret `INTERNAL_TOKEN`) and `x-actor` (Access e-mail or app name).
 - Agents: `Authorization: Bearer` with `TOKEN_GROK` or `TOKEN_CLAUDE`. The actor and `added_by` (`grok` / `claude`) come from the token, not the body.
+- Muse (Meta's agent): `Authorization: Bearer` with `TOKEN_MUSE`, actor `muse`, only `GET /dedup` and `POST /intake/requests` (anything else is 403 `scope_muse`). A Claude intake run reviews its links. Posts written from them carry `link_from: "muse"`, the metrics count them as `muse`, and their answers and duplicate refusals raise no push and no issue. Without the secret, Muse has no access.
 
 ## Rules enforced by the database and the API
 
