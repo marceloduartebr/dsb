@@ -114,3 +114,18 @@ test('Muse: a refused generic page (the KEV catalog) can come back for another C
   await call('POST', `/intake/requests/${id}/result`, { status: 'refused', reason: 'fraco' });
   assert.equal((await call('POST', '/intake/requests', { url, note: 'CVE-2026-0002' }, 'muse')).status, 201);
 });
+
+test('Muse: when Marcelo sends a link Muse already queued, the request becomes his, without Muse\'s note', async () => {
+  const { call, rows } = setup();
+  const url = 'https://example.com/both';
+  const { id } = (await call('POST', '/intake/requests', { url, note: 'Muse tip' }, 'muse')).body.request;
+  const his = await call('POST', '/intake/requests', { url, note: 'check the date' }, 'marcelo');
+  assert.equal(his.status, 201);
+  assert.deepEqual([his.body.request.id, his.body.request.requested_by, his.body.request.note], [id, 'marcelo@app', 'check the date']);
+  await call('POST', `/intake/requests/${id}/claim`);
+  await call('POST', `/intake/requests/${id}/result`, { status: 'refused', reason: 'fraco' });
+  assert.equal((await rows(`SELECT * FROM push_outbox WHERE kind = 'link_answer'`)).length, 1);
+  // his own live link is still a plain 409
+  await call('POST', '/intake/requests', { url: 'https://example.com/his' }, 'marcelo');
+  assert.equal((await call('POST', '/intake/requests', { url: 'https://example.com/his' }, 'marcelo')).body.error, 'intake_already_open');
+});

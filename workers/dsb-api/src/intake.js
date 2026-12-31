@@ -29,7 +29,15 @@ export async function createRequest(db, body, session) {
     throw new ApiError(409, c.status === 'discarded' ? 'subject_discarded' : 'subject_already_covered',
       `Link already covered by #${c.id} (${c.status}): ${c.topic}`, { collisions: dedup.collisions });
   }
-  const live = await db.prepare(`SELECT id, status FROM intake_requests WHERE url = ?1 AND status IN ('open','claimed')`).bind(url).first();
+  const live = await db.prepare(`SELECT id, status, requested_by FROM intake_requests WHERE url = ?1 AND status IN ('open','claimed')`).bind(url).first();
+  // Marcelo sends a link Muse already queued: the request becomes his (answer push, metrics) and drops Muse's note.
+  if (live && live.requested_by === 'muse' && session.agent === 'user') {
+    const his = await db
+      .prepare(`UPDATE intake_requests SET requested_by = ?2, note = ?3, updated_at = ?4 WHERE id = ?1 AND status IN ('open','claimed') RETURNING *`)
+      .bind(live.id, session.actor, nz(n), nowIso())
+      .first();
+    if (his) return his;
+  }
   if (live) throw new ApiError(409, 'intake_already_open', `Link already waiting as request #${live.id} (${live.status})`, { request_id: live.id });
   // Muse sends links on its own and cannot read the list: a link already refused is answered with the reason.
   // Not for a generic page (the KEV catalog): it carries a different story each time.
