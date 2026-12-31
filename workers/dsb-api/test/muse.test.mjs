@@ -104,3 +104,13 @@ test('Muse: a refused link is not queued again; it gets the reason, and Marcelo 
   assert.deepEqual(await rows('SELECT * FROM issues'), []);
   assert.equal((await call('POST', '/intake/requests', { url }, 'marcelo')).status, 201);
 });
+
+test('Muse: a refused generic page (the KEV catalog) can come back for another CVE', async () => {
+  const { call } = setup();
+  const url = 'https://www.cisa.gov/known-exploited-vulnerabilities-catalog';
+  assert.equal((await call('GET', `/dedup?url=${encodeURIComponent(url)}`, null, 'muse')).body.generic_url, true);
+  const { id } = (await call('POST', '/intake/requests', { url, note: 'CVE-2026-0001' }, 'muse')).body.request;
+  await call('POST', `/intake/requests/${id}/claim`);
+  await call('POST', `/intake/requests/${id}/result`, { status: 'refused', reason: 'fraco' });
+  assert.equal((await call('POST', '/intake/requests', { url, note: 'CVE-2026-0002' }, 'muse')).status, 201);
+});

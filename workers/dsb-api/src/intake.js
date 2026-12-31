@@ -32,7 +32,8 @@ export async function createRequest(db, body, session) {
   const live = await db.prepare(`SELECT id, status FROM intake_requests WHERE url = ?1 AND status IN ('open','claimed')`).bind(url).first();
   if (live) throw new ApiError(409, 'intake_already_open', `Link already waiting as request #${live.id} (${live.status})`, { request_id: live.id });
   // Muse sends links on its own and cannot read the list: a link already refused is answered with the reason.
-  if (session.scope === 'muse') {
+  // Not for a generic page (the KEV catalog): it carries a different story each time.
+  if (session.scope === 'muse' && !dedup.generic_url) {
     const no = await db.prepare(`SELECT id, reason FROM intake_requests WHERE url = ?1 AND status = 'refused' ORDER BY id DESC LIMIT 1`).bind(url).first();
     if (no) throw new ApiError(409, 'intake_refused', `Link already refused in request #${no.id}: ${no.reason}`, { request_id: no.id });
   }
