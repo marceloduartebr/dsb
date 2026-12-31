@@ -129,3 +129,14 @@ test('Muse: when Marcelo sends a link Muse already queued, the request becomes h
   await call('POST', '/intake/requests', { url: 'https://example.com/his' }, 'marcelo');
   assert.equal((await call('POST', '/intake/requests', { url: 'https://example.com/his' }, 'marcelo')).body.error, 'intake_already_open');
 });
+
+test('Muse: Marcelo does not take over a request already being reviewed, nor one for a generic page', async () => {
+  const { call } = setup();
+  const url = 'https://example.com/claimed';
+  const { id } = (await call('POST', '/intake/requests', { url }, 'muse')).body.request;
+  await call('POST', `/intake/requests/${id}/claim`);
+  assert.equal((await call('POST', '/intake/requests', { url }, 'marcelo')).body.error, 'intake_already_open');
+  const kev = 'https://www.cisa.gov/known-exploited-vulnerabilities-catalog';
+  await call('POST', '/intake/requests', { url: kev, note: 'CVE-2026-0001' }, 'muse');
+  assert.equal((await call('POST', '/intake/requests', { url: kev, note: 'CVE-2026-0002' }, 'marcelo')).body.error, 'intake_already_open');
+});

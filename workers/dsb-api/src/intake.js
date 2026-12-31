@@ -30,10 +30,10 @@ export async function createRequest(db, body, session) {
       `Link already covered by #${c.id} (${c.status}): ${c.topic}`, { collisions: dedup.collisions });
   }
   const live = await db.prepare(`SELECT id, status, requested_by FROM intake_requests WHERE url = ?1 AND status IN ('open','claimed')`).bind(url).first();
-  // Marcelo sends a link Muse already queued: the request becomes his (answer push, metrics) and drops Muse's note.
-  if (live && live.requested_by === 'muse' && session.agent === 'user') {
+  // Marcelo sends a link Muse already queued and no run has taken: it becomes his (answer push, metrics) and drops Muse's note.
+  if (live && live.requested_by === 'muse' && live.status === 'open' && !dedup.generic_url && session.agent === 'user') {
     const his = await db
-      .prepare(`UPDATE intake_requests SET requested_by = ?2, note = ?3, updated_at = ?4 WHERE id = ?1 AND status IN ('open','claimed') RETURNING *`)
+      .prepare(`UPDATE intake_requests SET requested_by = ?2, note = ?3, updated_at = ?4 WHERE id = ?1 AND status = 'open' RETURNING *`)
       .bind(live.id, session.actor, nz(n), nowIso())
       .first();
     if (his) return his;
