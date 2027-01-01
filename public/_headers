@@ -14,6 +14,10 @@
 /sw.js
   Cache-Control: no-cache
 
+/analytics.json
+  Cache-Control: no-cache
+  X-Robots-Tag: noindex
+
 /version.json
   Cache-Control: no-store
 

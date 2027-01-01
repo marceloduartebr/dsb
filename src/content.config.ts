@@ -13,6 +13,8 @@ const briefingSchema = z.object({
   tipo: z.enum(['incidente', 'noticia', 'vulnerabilidades']).default('incidente'),
   pais: z.enum(['br', 'mx', 'ar', 'cl', 'pe', 'py', 'uy', 'co', 'bo', 'ec', 've', 'cr', 'pa', 'gt', 'hn', 'sv', 'ni', 'do', 'cu', 'us', 'eu', 'latam', 'global']).optional(),
   notionUrl: z.string().url().optional(),
+  // Groups for Admin › Stats › Analytics (src/lib/analytics.mjs). Any shape passes: unknown values are dropped there.
+  analytics: z.any().optional(),
 });
 
 function briefingLoader(base: string) {
