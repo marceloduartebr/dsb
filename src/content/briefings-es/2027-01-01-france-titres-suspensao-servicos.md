@@ -12,6 +12,8 @@ tags: ["vazamento", "setor-publico", "identidade", "franca"]
 
 **En una línea:** la agencia que emite los documentos de los franceses cerró el portal entero mientras determina qué datos personales quedaron expuestos, ocho meses después de otra filtración.
 
+**Actualización (01/01/2027):** los servicios seguían fuera de línea en la mañana del 1 de enero (hora de París), sin fecha de reapertura. El Ministerio del Interior dice que datos personales de los servicios online "parecen comprometidos"; antes, el ministro había hablado de una intrusión sin exfiltración. Un atacante afirma tener 120,4 millones de líneas del sistema de permisos de conducir y 70.000 imágenes de carnés de identidad y pasaportes. Las cifras proceden de un anuncio de venta del 31/12, no han sido verificadas y no indican cuántas personas se habrían visto afectadas, según el sitio especializado FrenchBreaches.
+
 ## Qué ocurrió
 
 El Ministerio del Interior de Francia anunció el 31/12/2026 la suspensión temporal de todos los servicios online de France Titres, también conocida como ANTS. El incidente de seguridad se había detectado el día anterior.

@@ -12,6 +12,8 @@ tags: ["vazamento", "setor-publico", "identidade", "franca"]
 
 **In one line:** the agency that issues French identity documents closed its entire portal while it establishes which personal data was exposed, eight months after another breach.
 
+**Update (Jan 1, 2027):** the services were still offline on the morning of January 1 (Paris time), with no reopening date. The Interior Ministry says personal data from the online services "appears to be compromised"; earlier, the minister had spoken of an intrusion without exfiltration. An attacker claims to hold 120.4 million rows from the driving licence system and 70,000 images of identity cards and passports. The figures come from a sale listing dated December 31, have not been verified and do not show how many people may have been affected, according to the specialist site FrenchBreaches.
+
 ## What happened
 
 France's Interior Ministry announced on December 31, 2026 the temporary suspension of all online services of France Titres, also known as ANTS. The security incident had been detected the day before.
