@@ -1,5 +1,5 @@
 ---
-title: "BRB suspende o Pix após incidente de segurança e não dá prazo para voltar"
+title: "BRB suspende o Pix após incidente de segurança e não dá prazo para retomar o envio"
 description: "O banco diz que contas e dados de clientes não foram comprometidos, mas não explica como o incidente começou."
 pubDate: 2027-01-01T08:34:51-03:00
 sourceName: "Money Times"
@@ -12,12 +12,14 @@ tags: ["pix", "banco", "brasil"]
 
 **Em uma linha:** o BRB desligou o Pix para conter um incidente no ambiente interno e entrou no último dia do ano sem o envio de transferências.
 
+**Atualização (01/01/2027):** o BRB informou em 31 de dezembro que o recebimento de Pix foi normalizado. O envio continuava indisponível, sem data para voltar, segundo a última nota do banco, citada em reportagem da manhã de 1º de janeiro (horário de Brasília).
+
 ## O que aconteceu
 O BRB, Banco de Brasília, suspendeu o Pix na quarta-feira, 30 de dezembro de 2026, depois de identificar o que chamou de "ocorrência de segurança restrita ao ambiente interno da instituição", relacionada ao sistema de pagamentos instantâneos. Na manhã de quinta-feira, 31, clientes ainda não conseguiam enviar Pix.
 
-Em comunicado ao mercado, o banco afirma que contas, recursos e dados pessoais de clientes não foram comprometidos e que nenhum cliente teve prejuízo. Diz ter acionado protocolos de segurança e equipes especializadas. TED, transferências entre contas do BRB, cartões e saques continuaram disponíveis.
+Em comunicado ao mercado, o banco afirma que contas, recursos e dados pessoais de clientes não foram comprometidos e que nenhum cliente teve prejuízo. Diz ter acionado protocolos de segurança e equipes especializadas. TED, transferências entre contas do BRB, cartões e saques continuaram disponíveis. Pelo calendário da Febraban, porém, não há compensação de TED em 31 de dezembro e 1º de janeiro; ela volta na segunda-feira, 4.
 
-A Gazeta do Povo, que cita o Poder360, relata que invasores chegaram a uma camada intermediária do sistema de processamento do Pix e tentaram desviar dinheiro do próprio banco. Segundo o jornal, o recebimento começou a ser retomado aos poucos. O comunicado do BRB não confirma um ataque hacker nem informa se houve perda para a instituição.
+A Gazeta do Povo, que cita o Poder360, relata que invasores chegaram a uma camada intermediária do sistema de processamento do Pix e tentaram desviar dinheiro do próprio banco. O recebimento foi normalizado em 31 de dezembro, segundo o banco. O comunicado do BRB não confirma um ataque hacker nem informa se houve perda para a instituição.
 
 ## Por que importa
 A camada entre o sistema do banco e a rede do Pix movimenta dinheiro com credenciais e certificados da própria instituição. Quem chega a ela pode não precisar da senha de nenhum cliente, e por isso a frase "contas de clientes intactas" responde a só uma parte da pergunta.
